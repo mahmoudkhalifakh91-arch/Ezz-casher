@@ -359,14 +359,26 @@ class PosStore extends ChangeNotifier implements SyncHost {
   String exportBackup() => jsonEncode(data.toJson());
 
   Future<void> restoreBackup(String raw) async {
-    if (sync?.enabled == true) {
-      throw PosException('استرجاع نسخة غير متاح والمزامنة شغالة (هيبوّظ البيانات على باقي الأجهزة)');
-    }
     final PosData parsed;
     try {
       parsed = PosData.fromJson(jsonDecode(raw) as Map<String, dynamic>);
     } catch (_) {
       throw PosException('ملف النسخة الاحتياطية غير صالح');
+    }
+    final s = sync;
+    if (s != null && s.enabled) {
+      // المزامنة شغالة: المدير بس. بنمسح السيرفر وبعدها النسخة بتترفع كأنها بيانات جديدة، وباقي الأجهزة تسحبها.
+      if (user?.isManager != true) throw PosException('المدير بس يقدر يسترجع نسخة والمزامنة شغالة');
+      await s.wipeServer();
+      data = PosData.empty();
+      s.afterLocalWipe(); // اللقطة بتبقى فاضية، فالنسخة المسترجعة بتتحسب كلها تغييرات جديدة
+      data = parsed;
+      s.recoverCountersAfterRestore();
+      _resetCart();
+      s.capture();
+      notifyListeners();
+      await _save();
+      return;
     }
     data = parsed;
     _resetCart();
