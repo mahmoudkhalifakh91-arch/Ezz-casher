@@ -192,7 +192,7 @@ class _SalesScreenState extends State<SalesScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'شيكارة: ${egp(p.bagPrice)}',
+                                      '${p.bagName}: ${egp(p.bagPrice)}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(

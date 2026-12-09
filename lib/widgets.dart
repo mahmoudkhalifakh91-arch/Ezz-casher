@@ -176,7 +176,7 @@ class PanelHeader extends StatelessWidget {
       );
 }
 
-/// الهيدر الثابت: لوجو Khalifa Tech + عنوان القسم + خط دهبي سفلي.
+/// الهيدر الثابت: لوجو المحل + عنوان القسم + خط دهبي سفلي.
 class AppHeader extends StatelessWidget {
   const AppHeader({super.key, required this.store, this.title, this.onMenu});
   final PosStore store;
@@ -337,7 +337,7 @@ class AppFooter extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(4),
           child: Text(
-            '© Khalifa Tech | جميع الحقوق محفوظة',
+            '© العز للدخان | جميع الحقوق محفوظة',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
           ),

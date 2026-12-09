@@ -71,8 +71,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
     final lines = <String>[];
     if (p.isBulk) {
-      lines.add('الشيكارة (${num2(p.bagWeightKg)} كجم): ${egp(p.bagPrice)}  •  الكيلو: ${egp(p.sellPrice)}');
-      lines.add('تكلفة الشيكارة: ${egp(p.bagCost)}  •  ربح الشيكارة: ${egp(p.bagProfit)}');
+      lines.add('${p.bagName} (${num2(p.bagWeightKg)} كجم): ${egp(p.bagPrice)}  •  الكيلو: ${egp(p.sellPrice)}');
+      lines.add('تكلفة ال${p.bagName}: ${egp(p.bagCost)}  •  ربح ال${p.bagName}: ${egp(p.bagProfit)}');
     } else {
       final unit = p.isMeter ? 'المتر' : (p.isKilo ? 'الكيلو' : 'الوحدة');
       lines.add('شراء: ${egp(p.buyPrice)}  •  بيع: ${egp(p.sellPrice)}');
@@ -123,7 +123,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     [
                       if (p.category.isNotEmpty) p.category,
                       if (p.condition.isNotEmpty) p.condition,
-                      if (p.isBulk) 'بالشيكارة والكيلو',
+                      if (p.isBulk) 'بال${p.bagName} والكيلو',
                       if (p.isMeter) 'بالمتر',
                       if (p.isKilo) 'بالكيلو',
                       if (p.barcode.isNotEmpty) p.barcode,
@@ -324,7 +324,8 @@ class _ProductDialogState extends State<_ProductDialog> {
   late final _min = TextEditingController(text: num2(_wasBulk ? 1 : (p?.minStock ?? 1)));
   late final _max = TextEditingController(text: num2(_wasBulk ? 0 : (p?.maxStock ?? 0)));
 
-  // بالشيكارة والكيلو
+  // بالعبوة والكيلو (شيكارة فحم / علبة معسل)
+  late final _bagLabel = TextEditingController(text: _wasBulk ? p!.bagName : 'شيكارة');
   late final _bagWeight = TextEditingController(text: num2(_w0));
   late final _bagPrice = TextEditingController(text: _wasBulk ? num2(p!.bagPrice) : '');
   late final _kiloPrice = TextEditingController(text: _wasBulk ? num2(p!.sellPrice) : '');
@@ -421,7 +422,7 @@ class _ProductDialogState extends State<_ProductDialog> {
     for (final c in [
       _name, _category, _barcode, _brand, _partNo, _fitment, _spec, _shelf, _warranty, //
       _unit, _stock, _buy, _sell, _min,
-      _bagWeight, _bagPrice, _kiloPrice, _bagCost, _stockBags, _stockLoose, _minKg, _max, _maxKg,
+      _bagLabel, _bagWeight, _bagPrice, _kiloPrice, _bagCost, _stockBags, _stockLoose, _minKg, _max, _maxKg,
     ]) {
       c.dispose();
     }
@@ -458,7 +459,8 @@ class _ProductDialogState extends State<_ProductDialog> {
       if (w == null || bp == null || kp == null || bc == null || bags == null || loose == null || min == null || maxS == null) {
         throw PosException('تأكد من الأرقام المدخلة');
       }
-      if (w <= 0) throw PosException('وزن الشيكارة لازم يكون أكبر من صفر');
+      final bagName = _bagLabel.text.trim().isEmpty ? 'شيكارة' : _bagLabel.text.trim();
+      if (w <= 0) throw PosException('وزن ال$bagName لازم يكون أكبر من صفر');
       return Product(
         id: id,
         name: name,
@@ -481,6 +483,7 @@ class _ProductDialogState extends State<_ProductDialog> {
         sellPrice: kp,
         bagWeightKg: w,
         bagPrice: bp,
+        bagLabel: bagName == 'شيكارة' ? '' : bagName,
       );
     }
     final stockIn = parseNum(_stock.text);
@@ -766,7 +769,8 @@ class _ProductDialogState extends State<_ProductDialog> {
     final dark = isDark(context);
     final w = parseNum(_bagWeight.text);
     final bp = parseNum(_bagPrice.text), bc = parseNum(_bagCost.text);
-    final profit = (bp != null && bc != null) ? 'ربح الشيكارة: ${egp(money(bp - bc))}' : null;
+    final bn = _bagLabel.text.trim().isEmpty ? 'شيكارة' : _bagLabel.text.trim();
+    final profit = (bp != null && bc != null) ? 'ربح ال$bn: ${egp(money(bp - bc))}' : null;
     return Container(
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(12),
@@ -779,11 +783,24 @@ class _ProductDialogState extends State<_ProductDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'بيانات البيع بالشيكارة والكيلو (الفحم)',
+            'بيانات البيع بالعبوة والكيلو (فحم بالشيكارة / معسل بالعلبة)',
             style: TextStyle(fontWeight: FontWeight.w800, color: dark ? Brand.gold200 : Brand.gold700),
           ),
-          field(_bagWeight, 'وزن الشيكارة (كجم)', number: true, onChanged: (_) => setState(_suggestKilo)),
-          field(_bagPrice, 'سعر بيع الشيكارة كاملة', number: true, onChanged: (_) => setState(_suggestKilo)),
+          field(_bagLabel, 'اسم العبوة (شيكارة، علبة، كرتونة...)', onChanged: (_) => setState(() {})),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final n in const ['شيكارة', 'علبة', 'كرتونة', 'باكو'])
+                ActionChip(
+                  label: Text(n, style: const TextStyle(fontSize: 12)),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() => _bagLabel.text = n),
+                ),
+            ],
+          ),
+          field(_bagWeight, 'وزن ال$bn (كجم) - علبة 250 جم اكتب 0.25', number: true, onChanged: (_) => setState(_suggestKilo)),
+          field(_bagPrice, 'سعر بيع ال$bn كاملة', number: true, onChanged: (_) => setState(_suggestKilo)),
           field(
             _kiloPrice,
             'سعر بيع الكيلو (فرط)',
@@ -791,7 +808,7 @@ class _ProductDialogState extends State<_ProductDialog> {
             hint: (bp != null && w != null && w > 0) ? 'المقترح: ${num2(money(bp / w))}' : null,
             onChanged: (_) => _kiloTouched = true,
           ),
-          field(_bagCost, 'سعر شراء الشيكارة (التكلفة)', number: true, onChanged: (_) => setState(() {})),
+          field(_bagCost, 'سعر شراء ال$bn (التكلفة)', number: true, onChanged: (_) => setState(() {})),
           if (profit != null)
             Padding(
               padding: const EdgeInsets.only(top: 2, bottom: 4),
@@ -799,7 +816,7 @@ class _ProductDialogState extends State<_ProductDialog> {
             ),
           Row(
             children: [
-              Expanded(child: field(_stockBags, 'عدد الشكائر', number: true)),
+              Expanded(child: field(_stockBags, 'عدد ال$bn', number: true)),
               const SizedBox(width: 8),
               Expanded(child: field(_stockLoose, 'فرط (كجم)', number: true)),
             ],
@@ -867,7 +884,7 @@ class _ProductDialogState extends State<_ProductDialog> {
                   items: const [
                     DropdownMenuItem(value: modeUnit, child: Text('بالقطعة / العلبة / القاروصة / الكرتونة')),
                     DropdownMenuItem(value: modeKilo, child: Text('بالكيلو (معسل / تبغ فرط)')),
-                    DropdownMenuItem(value: modeBulk, child: Text('بالشيكارة والكيلو (فحم)')),
+                    DropdownMenuItem(value: modeBulk, child: Text('بالعبوة والكيلو (فحم شيكارة / معسل علبة وسايب)')),
                   ],
                   onChanged: (v) => setState(() => _mode = v ?? modeUnit),
                 ),

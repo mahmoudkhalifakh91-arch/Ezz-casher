@@ -69,6 +69,9 @@ class Product {
   final double stock, minStock, maxStock, buyPrice, sellPrice;
   final double bagWeightKg, bagPrice;
 
+  /// اسم العبوة للمنتج بالعبوة والكيلو: شيكارة (فحم)، علبة (معسل)، كرتونة... فاضي = شيكارة.
+  final String bagLabel;
+
   const Product({
     required this.id,
     required this.name,
@@ -92,7 +95,11 @@ class Product {
     this.sellPrice = 0,
     this.bagWeightKg = 0,
     this.bagPrice = 0,
+    this.bagLabel = '',
   });
+
+  /// اسم العبوة (شيكارة / علبة...).
+  String get bagName => bagLabel.trim().isEmpty ? 'شيكارة' : bagLabel.trim();
 
   bool get isBulk => sellMode == modeBulk;
   bool get isMeter => sellMode == modeMeter;
@@ -163,14 +170,14 @@ class Product {
               : (unitLabel.isEmpty ? 'قطعة' : unitLabel);
 
   String get stockText =>
-      isBulk ? bagStockText(stock, bagWeightKg, withTotal: true) : (hasUnits ? qtyText(stock, withTotal: true) : '${num2(stock)} $unitName');
+      isBulk ? bagStockText(stock, bagWeightKg, withTotal: true, bag: bagName) : (hasUnits ? qtyText(stock, withTotal: true) : '${num2(stock)} $unitName');
 
   /// نسخة مختصرة للكروت الضيقة.
-  String get stockShort => isBulk ? bagStockText(stock, bagWeightKg) : (hasUnits ? qtyText(stock) : '${num2(stock)} $unitName');
+  String get stockShort => isBulk ? bagStockText(stock, bagWeightKg, bag: bagName) : (hasUnits ? qtyText(stock) : '${num2(stock)} $unitName');
 
   /// اسم الوحدة اللي بيتباع بيها البند.
   String labelFor(String soldAs) {
-    if (soldAs == soldBag) return 'شيكارة';
+    if (soldAs == soldBag) return bagName;
     if (soldAs == soldKilo) return 'كجم';
     if (soldAs == soldMeter) return 'متر';
     return unitName;
@@ -197,6 +204,7 @@ class Product {
         sellPrice: sellPrice,
         bagWeightKg: bagWeightKg,
         bagPrice: bagPrice,
+        bagLabel: bagLabel,
         stock: stock ?? this.stock,
         buyPrice: buyPrice ?? this.buyPrice,
       );
@@ -224,6 +232,7 @@ class Product {
         'sellPrice': sellPrice,
         'bagWeightKg': bagWeightKg,
         'bagPrice': bagPrice,
+        'bagLabel': bagLabel,
       };
 
   factory Product.fromJson(Map<String, dynamic> j) => Product(
@@ -251,6 +260,7 @@ class Product {
         sellPrice: _d(j['sellPrice']),
         bagWeightKg: _d(j['bagWeightKg']),
         bagPrice: _d(j['bagPrice']),
+        bagLabel: j['bagLabel'] as String? ?? '',
       );
 }
 

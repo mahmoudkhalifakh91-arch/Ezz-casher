@@ -7,7 +7,8 @@ import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
-/// نافذة اختيار وحدة البيع لمنتج له أكتر من وحدة (قاروصة / علبة / سيجارة).
+/// نافذة اختيار وحدة البيع لمنتج له أكتر من وحدة (فرط / علبة / قاروصة...).
+/// نفس شكل نافذة الفحم: تبويبات للوحدات + اختصارات للعدد + ملخص قبل الإضافة للسلة.
 Future<void> showUnitDialog(BuildContext context, PosStore store, Product p, {SellUnit? initial}) => showDialog<void>(
       context: context,
       builder: (_) => _UnitDialog(store: store, product: p, initial: initial),
@@ -27,18 +28,20 @@ class _UnitDialogState extends State<_UnitDialog> {
   final _qty = TextEditingController(text: '1');
 
   Product get p => widget.product;
-  List<SellUnit> get _units => p.sellUnits.reversed.toList(); // الأكبر أولاً
+
+  /// كل الوحدات من الأصغر (الفرط) للأكبر.
+  List<SellUnit> get _units => p.sellUnits;
   SellUnit get _unit => _units[_index];
 
   int _initialIndex() {
-    final list = widget.product.sellUnits.reversed.toList();
+    final list = widget.product.sellUnits;
     final want = widget.initial;
     if (want != null) {
       final i = list.indexWhere((u) => u.factor == want.factor);
       if (i >= 0) return i;
     }
-    // الافتراضي: الوحدة قبل الأصغر (العلبة لو فيه قاروصة)، ولو وحدتين بس فالأكبر
-    return list.length >= 3 ? list.length - 2 : 0;
+    // الافتراضي: العلبة لو فيه 3 وحدات (فرط / علبة / قاروصة)، وإلا الوحدة الأساسية
+    return list.length >= 3 ? 1 : 0;
   }
 
   @override
@@ -47,19 +50,68 @@ class _UnitDialogState extends State<_UnitDialog> {
     super.dispose();
   }
 
-  double get _available =>
-      (p.stock - widget.store.reservedStock(p.id)).clamp(0.0, double.infinity).toDouble();
+  double get _available => (p.stock - widget.store.reservedStock(p.id)).clamp(0.0, double.infinity).toDouble();
 
   int get _count {
     final v = parseNum(_qty.text) ?? 0;
     return (v > 0 && v == v.roundToDouble()) ? v.toInt() : 0;
   }
 
-  void _setCount(int v) => setState(() => _qty.text = '${v < 1 ? 1 : v}');
-
   void _confirm() {
     final ok = guard(context, () => widget.store.addUnitLine(p, _unit, _count.toDouble()));
     if (ok) Navigator.pop(context);
+  }
+
+  String _tabLabel(SellUnit u) => u.isBase ? 'فرط (${u.name})' : 'بال${u.name}';
+
+  String _priceTitle(SellUnit u) => u.isBase ? 'سعر ${u.name} (فرط)' : 'سعر ${u.name} (${num2(u.factor)} ${p.unitName})';
+
+  String _presetLabel(int v) => '$v ${v == 1 ? _unit.name : pluralOf(_unit.name)}';
+
+  Widget _tab(int i) {
+    final scheme = Theme.of(context).colorScheme;
+    final selected = _index == i;
+    final u = _units[i];
+    final canSell = (_available / u.factor + 0.0000001).floor();
+    return Expanded(
+      child: Opacity(
+        opacity: canSell < 1 && !selected ? 0.45 : 1,
+        child: Material(
+          color: selected ? scheme.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: () => setState(() => _index = i),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    u.isBase ? Icons.scale : Icons.inventory_2_outlined,
+                    size: 16,
+                    color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      _tabLabel(u),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -73,73 +125,20 @@ class _UnitDialogState extends State<_UnitDialog> {
     final valid = _count > 0 && !exceeds;
     final total = money(_count * u.price);
     final left = money((_available - use).clamp(0.0, double.infinity));
+    final typed = parseNum(_qty.text);
+    final badNumber = _qty.text.trim().isNotEmpty && typed != null && _count == 0;
 
-    Widget unitCard(int i) {
-      final x = _units[i];
-      final sel = i == _index;
-      final canSell = (_available / x.factor + 0.0000001).floor();
-      return Material(
-        color: sel ? scheme.primary : (dark ? Brand.navy800 : Brand.navy50),
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: canSell < 1 ? null : () => setState(() => _index = i),
-          child: Container(
-            width: 104,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: sel ? scheme.primary : cardBorder(context), width: sel ? 2 : 1),
+    Widget priceBox(String title, String value, {Color? color}) => Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: hint)),
+                const SizedBox(height: 2),
+                Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: color)),
+              ],
             ),
-            child: Opacity(
-              opacity: canSell < 1 ? 0.4 : 1,
-              child: Column(
-                children: [
-                  Text(
-                    x.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 14,
-                      color: sel ? scheme.onPrimary : null,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    egp(x.price),
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13,
-                      color: sel ? Brand.gold200 : scheme.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    x.isBase ? 'متاح $canSell' : '${num2(x.factor)} ${p.unitName} • متاح $canSell',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 10.5, color: sel ? scheme.onPrimary : hint),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    Widget qtyBtn(IconData icon, VoidCallback? onTap) => InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(10),
-          child: Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              border: Border.all(color: cardBorder(context)),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, color: onTap == null ? Theme.of(context).disabledColor : null),
           ),
         );
 
@@ -159,6 +158,17 @@ class _UnitDialogState extends State<_UnitDialog> {
             ],
           ),
         );
+
+    // أسعار كل الوحدات: الأكبر أولاً
+    final priceBoxes = <Widget>[];
+    final desc = _units.reversed.toList();
+    for (var i = 0; i < desc.length; i++) {
+      if (i > 0) priceBoxes.add(Container(width: 1, height: 38, color: cardBorder(context)));
+      final x = desc[i];
+      priceBoxes.add(priceBox(_priceTitle(x), egp(x.price), color: x.factor == u.factor ? scheme.primary : null));
+    }
+
+    final presets = const [1, 2, 3, 5, 10, 20];
 
     return Dialog(
       clipBehavior: Clip.antiAlias,
@@ -215,57 +225,82 @@ class _UnitDialogState extends State<_UnitDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text('اختار وحدة البيع', style: TextStyle(fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [for (var i = 0; i < _units.length; i++) unitCard(i)],
-                    ),
-                    const SizedBox(height: 14),
-                    Text('العدد (${u.name})', style: const TextStyle(fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        qtyBtn(Icons.remove, _count > 1 ? () => _setCount(_count - 1) : null),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: _qty,
-                            autofocus: true,
-                            textAlign: TextAlign.center,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: false),
-                            onChanged: (_) => setState(() {}),
-                            onSubmitted: (_) {
-                              if (valid) _confirm();
-                            },
-                            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        qtyBtn(Icons.add, () => _setCount(_count + 1)),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
                     Container(
-                      padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
                         color: dark ? Brand.darkBg : Brand.slate50,
                         border: Border.all(color: cardBorder(context)),
                         borderRadius: BorderRadius.circular(10),
                       ),
+                      child: Row(children: priceBoxes),
+                    ),
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: scheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(children: [for (var i = 0; i < _units.length; i++) _tab(i)]),
+                    ),
+                    const SizedBox(height: 14),
+                    Text('العدد المطلوب (${u.name})', style: const TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: ValueKey(_index),
+                            controller: _qty,
+                            autofocus: true,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: false),
+                            onChanged: (_) => setState(() {}),
+                            onSubmitted: (_) {
+                              if (valid) _confirm();
+                            },
+                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: Text(
+                            u.isBase ? u.name : '${u.name} (${num2(u.factor)} ${p.unitName})',
+                            style: TextStyle(fontWeight: FontWeight.w600, color: hint),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final v in presets)
+                          ChoiceChip(
+                            label: Text(_presetLabel(v), style: const TextStyle(fontSize: 12)),
+                            selected: _count == v,
+                            onSelected: v * u.factor > _available + 0.0001 ? null : (_) => setState(() => _qty.text = '$v'),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: dark ? Brand.navy800 : Brand.navy50,
+                        border: Border.all(color: dark ? Brand.darkBorder : Brand.navy200),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                       child: Column(
                         children: [
-                          sumRow('السعر', '${egp(u.price)} / ${u.name}'),
-                          if (!u.isBase) sumRow('بيتخصم من المخزن', '${num2(use)} ${p.unitName}'),
-                          sumRow('هيفضل بعد البيع', exceeds ? '—' : p.qtyText(left)),
+                          sumRow(
+                            'الكمية',
+                            u.isBase ? '$_count ${u.name}' : '$_count ${u.name} (${num2(use)} ${p.unitName})',
+                          ),
+                          sumRow('المتبقي بعد البيع', exceeds ? '—' : p.qtyText(left)),
                           if (widget.store.user?.isManager ?? false)
-                            sumRow(
-                              'الربح',
-                              egp(money(total - u.cost * _count)),
-                              color: Colors.green.shade700,
-                            ),
-                          const Divider(height: 16),
+                            sumRow('الربح', egp(money(total - u.cost * _count)), color: Colors.green.shade700),
+                          const Divider(height: 10),
                           sumRow('الإجمالي', egp(total), big: true, color: scheme.primary),
                         ],
                       ),
@@ -275,15 +310,38 @@ class _UnitDialogState extends State<_UnitDialog> {
                         padding: const EdgeInsets.only(top: 8),
                         child: Text(
                           'الكمية أكبر من المتاح في المخزن',
-                          style: TextStyle(color: Colors.red.shade600, fontWeight: FontWeight.w700),
+                          style: TextStyle(color: Colors.red.shade600, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    if (badNumber)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          'العدد لازم يكون رقم صحيح أكبر من صفر',
+                          style: TextStyle(color: Colors.red.shade600, fontSize: 12),
                         ),
                       ),
                     const SizedBox(height: 14),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-                      icon: const Icon(Icons.add_shopping_cart, color: Brand.gold300),
-                      onPressed: valid ? _confirm : null,
-                      label: const Text('إضافة للسلة', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: OutlinedButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('إلغاء'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 3,
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                            onPressed: valid ? _confirm : null,
+                            icon: const Icon(Icons.add_shopping_cart, size: 18, color: Brand.gold300),
+                            label: const Text('إضافة للسلة'),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

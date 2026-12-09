@@ -237,8 +237,8 @@ class PosData {
       throw PosException('الحد الأقصى لازم يكون أكبر من الحد الأدنى');
     }
     if (p.isBulk) {
-      if (p.bagWeightKg <= 0) throw PosException('وزن الشيكارة لازم يكون أكبر من صفر');
-      if (p.bagPrice <= 0 || p.sellPrice <= 0) throw PosException('ادخل سعر الشيكارة وسعر الكيلو');
+      if (p.bagWeightKg <= 0) throw PosException('وزن ال${p.bagName} لازم يكون أكبر من صفر');
+      if (p.bagPrice <= 0 || p.sellPrice <= 0) throw PosException('ادخل سعر ال${p.bagName} وسعر الكيلو');
     } else if (!p.isMeter && !p.isKilo && p.stock != p.stock.roundToDouble()) {
       throw PosException('كمية القطع لازم تكون رقم صحيح');
     }

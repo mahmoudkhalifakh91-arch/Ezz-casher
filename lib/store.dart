@@ -188,7 +188,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
   void addToCart(int productId) {
     final p = data.product(productId);
     if (p == null) return;
-    if (p.isBulk) throw PosException('حدد الوزن أو عدد الشكائر أولاً');
+    if (p.isBulk) throw PosException('حدد الوزن أو عدد العبوات أولاً');
     if (p.hasUnits) {
       addUnitLine(p, p.sellUnits.first, 1);
       return;

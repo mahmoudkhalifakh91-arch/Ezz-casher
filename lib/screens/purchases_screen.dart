@@ -72,7 +72,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     final qtyLabel = packSel
         ? 'عدد ${sel!.name}'
         : bag
-        ? 'عدد الشكائر'
+        ? 'عدد ال${p?.bagName ?? 'شيكارة'}'
         : bulk
             ? 'الوزن (كجم)'
             : (p?.isMeter ?? false)
@@ -83,7 +83,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     final priceLabel = packSel
         ? 'سعر شراء ${sel!.name}'
         : bag
-        ? 'سعر شراء الشيكارة'
+        ? 'سعر شراء ال${p?.bagName ?? 'شيكارة'}'
         : bulk
             ? 'سعر شراء الكيلو'
             : (p?.isMeter ?? false)
@@ -138,9 +138,9 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
               padding: const EdgeInsets.symmetric(vertical: 5),
               child: SegmentedButton<String>(
                 showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: soldBag, label: Text('شراء بالشيكارة')),
-                  ButtonSegment(value: soldKilo, label: Text('شراء بالكيلو')),
+                segments: [
+                  ButtonSegment(value: soldBag, label: Text('شراء بال${p?.bagName ?? 'شيكارة'}')),
+                  const ButtonSegment(value: soldKilo, label: Text('شراء بالكيلو')),
                 ],
                 selected: {_unit},
                 onSelectionChanged: (s) => setState(() => _unit = s.first),
@@ -170,7 +170,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: Text(
-                'هيتضاف للمخزن: ${num2(qty * p.bagWeightKg)} كجم (وزن الشيكارة ${num2(p.bagWeightKg)} كجم)',
+                'هيتضاف للمخزن: ${num2(qty * p.bagWeightKg)} كجم (وزن ال${p.bagName} ${num2(p.bagWeightKg)} كجم)',
                 style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
               ),
             ),
