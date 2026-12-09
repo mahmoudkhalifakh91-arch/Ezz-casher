@@ -381,6 +381,12 @@ class Sale {
   /// null = اتدفعت بالكامل. لو أقل من الإجمالي يبقى الباقي دين على العميل.
   final double? paidAmount;
 
+  /// المدير فتح تعديل الفاتورة دي للموظف (مرة واحدة). بتتقفل لوحدها بعد أول تعديل.
+  final bool editOpen;
+
+  /// اسم المدير اللي فتح التعديل.
+  final String editOpenBy;
+
   const Sale({
     required this.number,
     required this.date,
@@ -391,7 +397,24 @@ class Sale {
     this.customerPhone = '',
     this.cashier = '',
     this.paidAmount,
+    this.editOpen = false,
+    this.editOpenBy = '',
   });
+
+  /// نسخة بنفس الفاتورة مع فتح/قفل التعديل.
+  Sale withEditOpen(bool open, {String by = ''}) => Sale(
+        number: number,
+        date: date,
+        items: items,
+        discount: discount,
+        customerId: customerId,
+        customerName: customerName,
+        customerPhone: customerPhone,
+        cashier: cashier,
+        paidAmount: paidAmount,
+        editOpen: open,
+        editOpenBy: open ? by : '',
+      );
 
   double get subtotal => money(items.fold<double>(0, (s, i) => s + i.lineTotal));
   double get total => money(subtotal - discount);
@@ -412,6 +435,8 @@ class Sale {
         'customerPhone': customerPhone,
         'cashier': cashier,
         'paidAmount': paidAmount,
+        'editOpen': editOpen,
+        'editOpenBy': editOpenBy,
       };
 
   factory Sale.fromJson(Map<String, dynamic> j) => Sale(
@@ -424,6 +449,8 @@ class Sale {
         customerPhone: j['customerPhone'] as String? ?? '',
         cashier: j['cashier'] as String? ?? '',
         paidAmount: (j['paidAmount'] as num?)?.toDouble(),
+        editOpen: j['editOpen'] as bool? ?? false,
+        editOpenBy: j['editOpenBy'] as String? ?? '',
       );
 }
 

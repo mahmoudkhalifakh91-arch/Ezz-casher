@@ -290,6 +290,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       'ربح: ${egp(s.profit)}',
                       style: const TextStyle(color: Colors.green),
                     ),
+                  if (s.editOpen)
+                    Text(
+                      'التعديل مفتوح للموظف${s.editOpenBy.isEmpty ? '' : ' بواسطة ${s.editOpenBy}'} (مرة واحدة)',
+                      style: TextStyle(color: Colors.green.shade700, fontWeight: FontWeight.w700),
+                    ),
                   if (s.isCredit)
                     Text(
                       'آجل: المدفوع ${egp(s.paid)} • المتبقي ${egp(s.due)}',
@@ -308,7 +313,36 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         icon: const Icon(Icons.print),
                         label: const Text('طباعة'),
                       ),
+                      // الموظف: يعدّل بس لو المدير فاتح له التعديل على الفاتورة دي، غير كده بيطلب من المدير.
+                      if (!manager)
+                        s.editOpen
+                            ? TextButton.icon(
+                                icon: const Icon(Icons.edit, color: Colors.green),
+                                label: const Text('تعديل (مفتوح من المدير)'),
+                                onPressed: () => showDialog<void>(
+                                  context: context,
+                                  builder: (_) => _EditInvoiceDialog(store: store, sale: s),
+                                ),
+                              )
+                            : TextButton.icon(
+                                icon: const Icon(Icons.lock_outline),
+                                label: const Text('تعديل'),
+                                onPressed: () => toast(
+                                  context,
+                                  'تعديل الفاتورة للمدير بس. اطلب من المدير يفتح لك التعديل على الفاتورة دي',
+                                  error: true,
+                                ),
+                              ),
                       if (manager) ...[
+                        TextButton.icon(
+                          icon: Icon(s.editOpen ? Icons.lock : Icons.lock_open),
+                          label: Text(s.editOpen ? 'قفل التعديل' : 'فتح التعديل للموظف'),
+                          onPressed: () => guard(
+                            context,
+                            () => store.mutate((d) => s.editOpen ? d.closeSaleEdit(s.number) : d.openSaleEdit(s.number)),
+                            s.editOpen ? 'تم قفل التعديل على الفاتورة' : 'تم فتح التعديل على الفاتورة لمرة واحدة',
+                          ),
+                        ),
                         TextButton.icon(
                           icon: const Icon(Icons.assignment_return),
                           label: const Text('مرتجع'),

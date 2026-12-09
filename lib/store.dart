@@ -100,6 +100,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
 
   T mutate<T>(T Function(PosData d) action) {
     data.actor = user?.username ?? '';
+    data.actorIsManager = user?.isManager ?? false;
     final result = action(data);
     _trimCart();
     sync?.capture();

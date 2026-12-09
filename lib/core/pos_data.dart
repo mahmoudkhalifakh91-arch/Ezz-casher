@@ -29,6 +29,9 @@ class PosData {
   /// اسم المستخدم الحالي (بيتحدد من store) علشان سجل النشاط.
   String actor = '';
 
+  /// المستخدم الحالي مدير؟ (الـ store بيظبطها قبل كل عملية). الافتراضي true للاستخدام المباشر والاختبارات.
+  bool actorIsManager = true;
+
   PosData({
     List<Product>? products,
     List<Sale>? sales,
@@ -370,11 +373,34 @@ class PosData {
     return sale;
   }
 
+  /// المدير بس: يفتح تعديل فاتورة معينة للموظف (مرة واحدة).
+  void openSaleEdit(int number) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يفتح تعديل الفاتورة');
+    final i = sales.indexWhere((s) => s.number == number);
+    if (i < 0) throw PosException('الفاتورة غير موجودة');
+    if (returns.any((r) => r.saleNumber == number)) throw PosException('الفاتورة عليها مرتجعات، لا يمكن تعديلها');
+    sales[i] = sales[i].withEditOpen(true, by: actor);
+    addLog('فتح تعديل فاتورة', 'فاتورة $number');
+  }
+
+  /// المدير بس: يقفل التعديل اللي كان فاتحه على الفاتورة.
+  void closeSaleEdit(int number) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يقفل تعديل الفاتورة');
+    final i = sales.indexWhere((s) => s.number == number);
+    if (i < 0) return;
+    sales[i] = sales[i].withEditOpen(false);
+    addLog('قفل تعديل فاتورة', 'فاتورة $number');
+  }
+
   /// [quantities] بنفس ترتيب بنود الفاتورة، و 0 معناها حذف البند.
+  /// المدير يعدّل أي فاتورة. الموظف مايقدرش إلا لو المدير فتح له التعديل على الفاتورة دي (مرة واحدة).
   Sale editSale(int number, List<double> quantities, double discount) {
     final i = sales.indexWhere((s) => s.number == number);
     if (i < 0) throw PosException('الفاتورة غير موجودة');
     final old = sales[i];
+    if (!actorIsManager && !old.editOpen) {
+      throw PosException('تعديل الفاتورة للمدير بس. اطلب من المدير يفتح لك التعديل على الفاتورة دي');
+    }
     if (returns.any((r) => r.saleNumber == number)) throw PosException('الفاتورة عليها مرتجعات، لا يمكن تعديلها');
     if (quantities.length != old.items.length) throw PosException('بيانات غير متطابقة');
     final items = <SaleItem>[];
@@ -412,13 +438,15 @@ class PosData {
       customerPhone: old.customerPhone,
       cashier: old.cashier,
       paidAmount: old.paidAmount == null ? null : (old.paidAmount! > money(items.fold<double>(0, (a, x) => a + x.lineTotal) - discount) ? null : old.paidAmount),
-    );
+    ); // editOpen بيرجع false: الإذن بيتستخدم مرة واحدة
     sales[i] = updated;
-    addLog('تعديل فاتورة', 'فاتورة ${old.number}: ${old.total} → ${updated.total}');
+    final viaPermission = !actorIsManager ? ' (بإذن المدير ${old.editOpenBy})' : '';
+    addLog('تعديل فاتورة', 'فاتورة ${old.number}: ${old.total} → ${updated.total}$viaPermission');
     return updated;
   }
 
   void deleteSale(int number) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يحذف الفاتورة');
     final i = sales.indexWhere((s) => s.number == number);
     if (i < 0) return;
     if (returns.any((r) => r.saleNumber == number)) throw PosException('الفاتورة عليها مرتجعات، لا يمكن حذفها');
@@ -672,6 +700,7 @@ class PosData {
 
   /// [quantities] بنفس ترتيب بنود الفاتورة (0 = مفيش مرتجع من البند ده).
   SaleReturn addReturn(int saleNumber, List<double> quantities, {String note = '', String cashier = '', DateTime? now}) {
+    if (!actorIsManager) throw PosException('المدير بس يقدر يسجّل مرتجع');
     final sale = sales.where((s) => s.number == saleNumber).firstOrNull;
     if (sale == null) throw PosException('الفاتورة غير موجودة');
     if (quantities.length != sale.items.length) throw PosException('بيانات غير متطابقة');
