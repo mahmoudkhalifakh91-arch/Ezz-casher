@@ -140,11 +140,12 @@ class InvoicePage extends StatelessWidget {
                 // رأس الفاتورة
                 Column(
                   children: [
-                    if (logo != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Image.memory(logo!, height: 48),
-                      ),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: logo != null
+                          ? Image.memory(logo!, height: 48)
+                          : Image.asset('assets/logo.png', height: 48, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                    ),
                     Text(
                       settings.storeName,
                       textAlign: TextAlign.center,

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/format.dart';
 import '../core/models.dart';
 import '../export.dart';
+import '../invoice/statement_page.dart';
 import '../store.dart';
 import '../widgets.dart';
 import '../core/device_ids.dart';
@@ -61,19 +62,6 @@ class _AmountDialogState extends State<_AmountDialog> {
 
 // ======================= كشف الحساب (عملاء وموردين) =======================
 
-class StatementEntry {
-  const StatementEntry(this.date, this.title, this.detail, {this.plus = 0, this.minus = 0});
-  final DateTime date;
-  final String title, detail;
-  final double plus, minus; // plus = بيزوّد المبلغ المستحق، minus = بينقصه
-}
-
-class StatementData {
-  const StatementData(this.entries, this.balance);
-  final List<StatementEntry> entries; // الأقدم أولاً
-  final double balance;
-}
-
 class StatementScreen extends StatefulWidget {
   const StatementScreen({
     super.key,
@@ -85,32 +73,31 @@ class StatementScreen extends StatefulWidget {
     required this.build,
     required this.onPay,
     this.reminderText,
+    this.docTitle = 'كشف حساب عميل',
+    this.partyLabel = 'العميل:',
   });
   final PosStore store;
   final String title, phone, balanceLabel, payLabel;
   final StatementData Function() build;
   final Future<void> Function(BuildContext context) onPay;
   final String Function(double balance)? reminderText;
+  final String docTitle, partyLabel;
 
   @override
   State<StatementScreen> createState() => _StatementScreenState();
 }
 
 class _StatementScreenState extends State<StatementScreen> {
-  final _key = GlobalKey();
-  bool _busy = false;
-
-  Future<void> _pdf() async {
-    setState(() => _busy = true);
-    try {
-      final bytes = await boundaryToPdf(_key);
-      if (mounted) await sharePdfBytes(context, bytes, 'كشف-حساب-${widget.title}.pdf');
-    } catch (e) {
-      if (mounted) toast(context, 'تعذّر إنشاء الملف: $e', error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
+  void _preview(StatementData data) => showStatement(
+        context,
+        widget.store,
+        docTitle: widget.docTitle,
+        partyLabel: widget.partyLabel,
+        partyName: widget.title,
+        phone: widget.phone,
+        balanceLabel: widget.balanceLabel,
+        data: data,
+      );
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -145,7 +132,6 @@ class _StatementScreenState extends State<StatementScreen> {
               padding: const EdgeInsets.all(12),
               children: [
                 RepaintBoundary(
-                  key: _key,
                   child: Container(
                     color: Theme.of(context).scaffoldBackgroundColor,
                     padding: const EdgeInsets.all(8),
@@ -191,10 +177,10 @@ class _StatementScreenState extends State<StatementScreen> {
                       icon: const Icon(Icons.payments),
                       label: Text(widget.payLabel),
                     ),
-                    OutlinedButton.icon(
-                      onPressed: _busy ? null : _pdf,
-                      icon: const Icon(Icons.picture_as_pdf),
-                      label: const Text('PDF'),
+                    FilledButton.tonalIcon(
+                      onPressed: () => _preview(data),
+                      icon: const Icon(Icons.print),
+                      label: const Text('طباعة / PDF'),
                     ),
                     if (widget.reminderText != null && data.balance > 0)
                       OutlinedButton.icon(
@@ -327,6 +313,8 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
           phone: s.phone,
           balanceLabel: 'المستحق للمورد (عليك)',
           payLabel: 'دفع للمورد',
+          docTitle: 'كشف حساب مورد',
+          partyLabel: 'المورد:',
           build: () {
             final d = store.data;
             final list = <StatementEntry>[];

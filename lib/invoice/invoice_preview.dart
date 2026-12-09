@@ -55,7 +55,7 @@ class _InvoicePreviewState extends State<InvoicePreview> {
   /// الصفحة بعرض 80mm وطولها على قد الفاتورة (رول طابعة الإيصالات).
   Future<Uint8List> _buildPdf() async {
     final logo = _logo;
-    if (logo != null) await precacheImage(MemoryImage(logo), context);
+    await precacheImage(logo != null ? MemoryImage(logo) as ImageProvider : const AssetImage('assets/logo.png'), context);
     await WidgetsBinding.instance.endOfFrame;
     final boundary = _key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final logical = boundary.size;
