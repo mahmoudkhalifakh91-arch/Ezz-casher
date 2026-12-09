@@ -483,13 +483,15 @@ class _ProductDialogState extends State<_ProductDialog> {
         bagPrice: bp,
       );
     }
-    var stock = parseNum(_stock.text);
+    final stockIn = parseNum(_stock.text);
     final min = parseNum(_min.text), maxS = parseNum(_max.text);
-    var buy = parseNum(_buy.text);
+    final buyIn = parseNum(_buy.text);
     final sell = parseNum(_sell.text);
-    if (stock == null || min == null || maxS == null || buy == null || sell == null) {
+    if (stockIn == null || min == null || maxS == null || buyIn == null || sell == null) {
       throw PosException('تأكد من الأرقام المدخلة');
     }
+    double stock = stockIn;
+    double buy = buyIn;
     final units = <ProductUnit>[];
     if (_mode == modeUnit) {
       var f = 1.0;
@@ -504,7 +506,7 @@ class _ProductDialogState extends State<_ProductDialog> {
         if (cnt == null || cnt < 0 || cnt != cnt.roundToDouble()) throw PosException('مخزون \"$n\" لازم يكون رقم صحيح');
         f *= per;
         units.add(ProductUnit(name: n, factor: f, price: price, barcode: r.barcode.text.trim()));
-        stock = stock! + cnt * f;
+        stock = stock + cnt * f;
       }
       if (units.isNotEmpty) {
         if (_unit.text.trim().isEmpty) throw PosException('ادخل اسم الوحدة الأصغر (مثلاً سيجارة)');
