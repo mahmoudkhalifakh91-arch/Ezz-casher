@@ -464,6 +464,18 @@ class StatementPage extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 11, color: _muted),
               ),
+              if (settings.storeAddress.isNotEmpty || settings.storePhone.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    [
+                      if (settings.storeAddress.isNotEmpty) settings.storeAddress,
+                      if (settings.storePhone.isNotEmpty) 'للتواصل: ${settings.storePhone}',
+                    ].join('  •  '),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 11, color: _muted),
+                  ),
+                ),
             ] else
               const Text('يتبع في الصفحة التالية', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: _muted)),
             if (pages > 1) ...[
@@ -594,7 +606,7 @@ class StatementPage extends StatelessWidget {
                   const _Dashed(),
                   const SizedBox(height: 12),
                   Text(
-                    '${settings.thanksText}\nنرحب بكم دائماً في ${settings.storeName}',
+                    '${settings.thanksText}\nنرحب بكم دائماً في ${settings.storeName}${settings.storeAddress.isEmpty ? '' : '\n${settings.storeAddress}'}${settings.storePhone.isEmpty ? '' : '\nللتواصل: ${settings.storePhone}'}',
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontSize: 11, color: _muted, height: 1.7),
                   ),
@@ -754,7 +766,8 @@ class _StatementPreviewState extends State<StatementPreview> {
   /// 80mm بطول على قد الصفحة، أو A4 ثابتة.
   Future<Uint8List> _buildPdf() async {
     final logo = _logo;
-    await precacheImage(logo != null ? MemoryImage(logo) as ImageProvider : const AssetImage('assets/logo.png'), context);
+    await precacheImage(const AssetImage('assets/logo.png'), context);
+    if (logo != null && mounted) await precacheImage(MemoryImage(logo), context);
     await WidgetsBinding.instance.endOfFrame;
     final doc = pw.Document();
     for (final k in _keys) {

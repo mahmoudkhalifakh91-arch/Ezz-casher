@@ -142,6 +142,35 @@ class _StatementScreenState extends State<StatementScreen> {
                         Text('كشف حساب: ${widget.title}${widget.phone.isEmpty ? '' : ' - ${widget.phone}'}'),
                         Text('بتاريخ ${arDateTime(DateTime.now())}', style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
                         const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: data.balance > 0 ? () => widget.onPay(context) : null,
+                            icon: const Icon(Icons.payments),
+                            label: Text(widget.payLabel),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: () => _preview(data),
+                            icon: const Icon(Icons.print),
+                            label: const Text('طباعة / PDF'),
+                          ),
+                          if (widget.reminderText != null && data.balance > 0)
+                            OutlinedButton.icon(
+                              onPressed: () => shareViaWhatsApp(
+                                context,
+                                pdf: null,
+                                fileName: '',
+                                text: widget.reminderText!(data.balance),
+                                phone: widget.phone,
+                              ),
+                              icon: const Icon(Icons.share),
+                              label: const Text('تذكير واتساب'),
+                            ),
+                        ],
+                      ),
+                        const SizedBox(height: 8),
                         Card(
                           child: Padding(
                             padding: const EdgeInsets.all(14),
@@ -166,35 +195,6 @@ class _StatementScreenState extends State<StatementScreen> {
                       ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: data.balance > 0 ? () => widget.onPay(context) : null,
-                      icon: const Icon(Icons.payments),
-                      label: Text(widget.payLabel),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => _preview(data),
-                      icon: const Icon(Icons.print),
-                      label: const Text('طباعة / PDF'),
-                    ),
-                    if (widget.reminderText != null && data.balance > 0)
-                      OutlinedButton.icon(
-                        onPressed: () => shareViaWhatsApp(
-                          context,
-                          pdf: null,
-                          fileName: '',
-                          text: widget.reminderText!(data.balance),
-                          phone: widget.phone,
-                        ),
-                        icon: const Icon(Icons.share),
-                        label: const Text('تذكير واتساب'),
-                      ),
-                  ],
                 ),
               ],
             );
