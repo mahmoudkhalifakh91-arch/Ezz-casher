@@ -266,6 +266,26 @@ class _InventoryScreenState extends State<InventoryScreen> {
   }
 }
 
+/// صف وحدة إضافية في نموذج المنتج (علبة، قاروصة...).
+class _UnitRow {
+  _UnitRow({String name = '', String per = '', String price = '', String barcode = '', String stock = '0'})
+      : name = TextEditingController(text: name),
+        per = TextEditingController(text: per),
+        price = TextEditingController(text: price),
+        barcode = TextEditingController(text: barcode),
+        stock = TextEditingController(text: stock);
+  final TextEditingController name, per, price, barcode, stock;
+  bool priceTouched = false;
+
+  bool get isEmpty => name.text.trim().isEmpty && per.text.trim().isEmpty && price.text.trim().isEmpty;
+
+  void dispose() {
+    for (final c in [name, per, price, barcode, stock]) {
+      c.dispose();
+    }
+  }
+}
+
 class _ProductDialog extends StatefulWidget {
   const _ProductDialog({required this.store, this.product});
   final PosStore store;
@@ -316,8 +336,88 @@ class _ProductDialogState extends State<_ProductDialog> {
   late final _minKg = TextEditingController(text: _wasBulk ? num2(p!.minStock) : '100');
   late final _maxKg = TextEditingController(text: _wasBulk ? num2(p!.maxStock) : '0');
 
+  // وحدات إضافية (مرتبة من الأصغر للأكبر): كل وحدة = عدد من الوحدة اللي قبلها
+  final List<_UnitRow> _rows = [];
+  int _costIdx = 0; // سعر الشراء مكتوب لأنهي وحدة (0 = الأساسية)
+
+  @override
+  void initState() {
+    super.initState();
+    final pr = p;
+    if (pr != null && pr.hasUnits) {
+      var prev = 1.0;
+      for (final u in pr.units) {
+        final per = u.factor / prev;
+        _rows.add(
+          _UnitRow(name: u.name, per: num2(per), price: num2(u.price), barcode: u.barcode)..priceTouched = true,
+        );
+        prev = u.factor;
+      }
+      // المخزون موزّع على الوحدات من الأكبر للأصغر
+      var rest = pr.stock;
+      for (var i = pr.units.length - 1; i >= 0; i--) {
+        final n = (rest / pr.units[i].factor + 0.0000001).floor();
+        _rows[i].stock.text = '$n';
+        rest = money(rest - n * pr.units[i].factor);
+      }
+      _stock.text = num2(rest);
+      _costIdx = _rows.length;
+      _buy.text = num2(money(pr.buyPrice * pr.units.last.factor));
+    }
+  }
+
+  /// معامل وحدة الصف [i] (0 = الأساسية) أو null لو بيانات الصفوف ناقصة.
+  double? _factorAt(int i) {
+    var f = 1.0;
+    for (var k = 0; k < i; k++) {
+      final per = parseNum(_rows[k].per.text);
+      if (per == null || per <= 0) return null;
+      f *= per;
+    }
+    return f;
+  }
+
+  void _setCostIdx(int idx) {
+    final old = _factorAt(_costIdx), nw = _factorAt(idx);
+    final cur = parseNum(_buy.text);
+    if (old != null && nw != null && cur != null) {
+      _buy.text = num2(money(cur / old * nw));
+    }
+    _costIdx = idx;
+  }
+
+  void _suggestUnitPrices() {
+    final base = parseNum(_sell.text);
+    if (base == null) return;
+    for (var i = 0; i < _rows.length; i++) {
+      final r = _rows[i];
+      final f = _factorAt(i + 1);
+      if (!r.priceTouched && f != null) r.price.text = num2(money(base * f));
+    }
+  }
+
+  void _addRow(String name) {
+    setState(() {
+      final prevName = _rows.isEmpty ? (_unit.text.trim().isEmpty ? 'قطعة' : _unit.text.trim()) : _rows.last.name.text;
+      final per = name == 'قاروصة' && prevName == 'علبة' ? '10' : (name == 'علبة' ? '20' : '');
+      _rows.add(_UnitRow(name: name, per: per));
+      _suggestUnitPrices();
+    });
+  }
+
+  void _removeRow(int i) {
+    setState(() {
+      if (_costIdx != 0) _setCostIdx(0);
+      _rows.removeAt(i).dispose();
+      _suggestUnitPrices();
+    });
+  }
+
   @override
   void dispose() {
+    for (final r in _rows) {
+      r.dispose();
+    }
     for (final c in [
       _name, _category, _barcode, _brand, _partNo, _fitment, _spec, _shelf, _warranty, //
       _unit, _stock, _buy, _sell, _min,
@@ -383,10 +483,34 @@ class _ProductDialogState extends State<_ProductDialog> {
         bagPrice: bp,
       );
     }
-    final stock = parseNum(_stock.text), min = parseNum(_min.text), maxS = parseNum(_max.text);
-    final buy = parseNum(_buy.text), sell = parseNum(_sell.text);
+    var stock = parseNum(_stock.text);
+    final min = parseNum(_min.text), maxS = parseNum(_max.text);
+    var buy = parseNum(_buy.text);
+    final sell = parseNum(_sell.text);
     if (stock == null || min == null || maxS == null || buy == null || sell == null) {
       throw PosException('تأكد من الأرقام المدخلة');
+    }
+    final units = <ProductUnit>[];
+    if (_mode == modeUnit) {
+      var f = 1.0;
+      for (final r in _rows.where((r) => !r.isEmpty)) {
+        final n = r.name.text.trim();
+        final per = parseNum(r.per.text), price = parseNum(r.price.text), cnt = parseNum(r.stock.text);
+        if (n.isEmpty) throw PosException('ادخل اسم كل وحدة');
+        if (per == null || per <= 1 || per != per.roundToDouble()) {
+          throw PosException('عدد الوحدات الصغيرة جوه \"$n\" لازم يكون رقم صحيح أكبر من 1');
+        }
+        if (price == null || price <= 0) throw PosException('ادخل سعر بيع \"$n\"');
+        if (cnt == null || cnt < 0 || cnt != cnt.roundToDouble()) throw PosException('مخزون \"$n\" لازم يكون رقم صحيح');
+        f *= per;
+        units.add(ProductUnit(name: n, factor: f, price: price, barcode: r.barcode.text.trim()));
+        stock = stock! + cnt * f;
+      }
+      if (units.isNotEmpty) {
+        if (_unit.text.trim().isEmpty) throw PosException('ادخل اسم الوحدة الأصغر (مثلاً سيجارة)');
+        final costF = _costIdx == 0 ? 1.0 : (_costIdx <= units.length ? units[_costIdx - 1].factor : 1.0);
+        buy = buy / costF; // سعر الشراء بيتخزن دايماً للوحدة الأساسية
+      }
     }
     return Product(
       id: id,
@@ -396,6 +520,7 @@ class _ProductDialogState extends State<_ProductDialog> {
       image: _image,
       sellMode: _mode,
       unitLabel: _mode == modeMeter ? 'متر' : (_mode == modeKilo ? 'كجم' : _unit.text.trim()),
+      units: units,
       partNo: partNo,
       brand: brand,
       fitment: fitment,
@@ -494,6 +619,144 @@ class _ProductDialogState extends State<_ProductDialog> {
         ),
         ],
       ],
+    );
+  }
+
+  Widget _unitsSection() {
+    final dark = isDark(context);
+    final hint = Theme.of(context).hintColor;
+    final baseName = _unit.text.trim().isEmpty ? 'قطعة' : _unit.text.trim();
+    final baseSell = parseNum(_sell.text);
+
+    // إجمالي المخزون بالوحدة الأساسية من كل الخانات
+    var total = parseNum(_stock.text) ?? 0;
+    for (var i = 0; i < _rows.length; i++) {
+      final f = _factorAt(i + 1);
+      final c = parseNum(_rows[i].stock.text);
+      if (f != null && c != null) total += c * f;
+    }
+
+    final costNames = [baseName, for (final r in _rows) r.name.text.trim().isEmpty ? 'وحدة' : r.name.text.trim()];
+
+    return Container(
+      margin: const EdgeInsets.only(top: 8, bottom: 4),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xFF2A2210) : Brand.gold50,
+        border: Border.all(color: Brand.gold200),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'وحدات بيع إضافية (قاروصة، علبة...)',
+            style: TextStyle(fontWeight: FontWeight.w800, color: dark ? Brand.gold200 : Brand.gold700),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'الوحدة الأساسية ($baseName) هي الأصغر. ضيف الوحدات من الأصغر للأكبر، وكل وحدة اكتب فيها '
+            'كام وحدة من اللي قبلها بتحتوي. مثال: علبة = 20 $baseName، قاروصة = 10 علبة.',
+            style: TextStyle(fontSize: 11.5, color: hint),
+          ),
+          for (var i = 0; i < _rows.length; i++) _unitRowCard(i, i == 0 ? baseName : (_rows[i - 1].name.text.trim().isEmpty ? 'الوحدة السابقة' : _rows[i - 1].name.text.trim()), baseSell),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final n in const ['علبة', 'قاروصة', 'كرتونة', 'باكو'])
+                ActionChip(
+                  avatar: const Icon(Icons.add, size: 16),
+                  label: Text(n, style: const TextStyle(fontSize: 12)),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _addRow(n),
+                ),
+              ActionChip(
+                avatar: const Icon(Icons.add, size: 16),
+                label: const Text('وحدة أخرى', style: TextStyle(fontSize: 12)),
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _addRow(''),
+              ),
+            ],
+          ),
+          if (_rows.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            dropdown<int>(
+              label: 'سعر الشراء اللي هتكتبه تحت هو لـ',
+              value: _costIdx.clamp(0, _rows.length),
+              items: [for (var i = 0; i < costNames.length; i++) DropdownMenuItem(value: i, child: Text(costNames[i]))],
+              onChanged: (v) => setState(() => _setCostIdx(v ?? 0)),
+            ),
+            Text('إجمالي المخزون: ${num2(total)} $baseName', style: TextStyle(fontSize: 12, color: hint)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _unitRowCard(int i, String prevName, double? baseSell) {
+    final r = _rows[i];
+    final f = _factorAt(i + 1);
+    final baseName = _unit.text.trim().isEmpty ? 'قطعة' : _unit.text.trim();
+    final buy = parseNum(_buy.text);
+    final costF = _factorAt(_costIdx);
+    double? cost; // تكلفة الوحدة دي
+    if (buy != null && costF != null && f != null) cost = buy / costF * f;
+    final price = parseNum(r.price.text);
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.fromLTRB(10, 4, 4, 8),
+      decoration: BoxDecoration(
+        border: Border.all(color: cardBorder(context)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: field(r.name, 'اسم الوحدة', onChanged: (_) => setState(() {}))),
+              const SizedBox(width: 8),
+              Expanded(
+                child: field(
+                  r.per,
+                  'بتحتوي على كام $prevName',
+                  number: true,
+                  onChanged: (_) => setState(_suggestUnitPrices),
+                ),
+              ),
+              IconButton(
+                tooltip: 'حذف الوحدة',
+                onPressed: () => _removeRow(i),
+                icon: const Icon(Icons.delete_outline, color: Colors.red),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: field(
+                  r.price,
+                  'سعر بيع ${r.name.text.trim().isEmpty ? 'الوحدة' : r.name.text.trim()}',
+                  number: true,
+                  hint: (baseSell != null && f != null) ? 'المحسوب: ${num2(money(baseSell * f))}' : null,
+                  onChanged: (_) => setState(() => r.priceTouched = true),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: field(r.stock, 'المخزون (${r.name.text.trim().isEmpty ? 'عدد' : r.name.text.trim()})', number: true, onChanged: (_) => setState(() {}))),
+            ],
+          ),
+          field(r.barcode, 'باركود الوحدة (اختياري)'),
+          if (f != null)
+            Text(
+              '${r.name.text.trim().isEmpty ? 'الوحدة' : r.name.text.trim()} = ${num2(f)} $baseName'
+              '${(cost != null && price != null) ? '  •  ربحها ${egp(money(price - cost))}' : ''}',
+              style: TextStyle(fontSize: 11.5, color: (cost != null && price != null && price < cost) ? Colors.red.shade600 : Theme.of(context).hintColor),
+            ),
+        ],
+      ),
     );
   }
 
@@ -610,7 +873,7 @@ class _ProductDialogState extends State<_ProductDialog> {
                   _bulkSection()
                 else ...[
                   if (_mode == modeUnit) ...[
-                    field(_unit, 'اسم الوحدة (علبة، قطعة، قاروصة، كرتونة...)'),
+                    field(_unit, 'اسم الوحدة (الأصغر/الفرط): سيجارة، قطعة، علبة...', onChanged: (_) => setState(() {})),
                     Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Wrap(
@@ -620,17 +883,39 @@ class _ProductDialogState extends State<_ProductDialog> {
                             ActionChip(
                               label: Text(u, style: const TextStyle(fontSize: 12)),
                               visualDensity: VisualDensity.compact,
-                              onPressed: () => setState(() => _unit.text = u),
+                              onPressed: () => setState(() {
+                                _unit.text = u;
+                              }),
                             ),
                         ],
                       ),
                     ),
                   ],
-                  field(_stock, _mode == modeKilo ? 'الكمية (كجم)' : 'الكمية', number: true),
-                  field(_buy, _mode == modeKilo ? 'سعر شراء الكيلو' : 'سعر الشراء', number: true),
-                  field(_sell, _mode == modeKilo ? 'سعر بيع الكيلو' : 'سعر البيع', number: true),
-                  field(_min, 'الحد الأدنى', number: true),
-                  field(_max, 'الحد الأقصى (0 معناها بدون حد)', number: true),
+                  field(
+                    _stock,
+                    _mode == modeKilo ? 'الكمية (كجم)' : (_rows.isNotEmpty ? 'فرط (${_unit.text.trim().isEmpty ? 'قطعة' : _unit.text.trim()})' : 'الكمية'),
+                    number: true,
+                    onChanged: (_) => setState(() {}),
+                  ),
+                  field(
+                    _buy,
+                    _mode == modeKilo
+                        ? 'سعر شراء الكيلو'
+                        : (_rows.isNotEmpty ? 'سعر شراء ${_costIdx == 0 ? (_unit.text.trim().isEmpty ? 'القطعة' : _unit.text.trim()) : _rows[(_costIdx - 1).clamp(0, _rows.length - 1)].name.text.trim()}' : 'سعر الشراء'),
+                    number: true,
+                    onChanged: (_) => setState(() {}),
+                  ),
+                  field(
+                    _sell,
+                    _mode == modeKilo
+                        ? 'سعر بيع الكيلو'
+                        : (_rows.isNotEmpty ? 'سعر بيع ${_unit.text.trim().isEmpty ? 'القطعة' : _unit.text.trim()} (الفرط)' : 'سعر البيع'),
+                    number: true,
+                    onChanged: (_) => setState(_suggestUnitPrices),
+                  ),
+                  if (_mode == modeUnit) _unitsSection(),
+                  field(_min, _rows.isNotEmpty ? 'الحد الأدنى (بالوحدة الأصغر)' : 'الحد الأدنى', number: true),
+                  field(_max, _rows.isNotEmpty ? 'الحد الأقصى (بالوحدة الأصغر) - 0 بدون حد' : 'الحد الأقصى (0 معناها بدون حد)', number: true),
                 ],
               ],
             ),

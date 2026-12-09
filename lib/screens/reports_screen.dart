@@ -19,6 +19,29 @@ class ReportsScreen extends StatefulWidget {
 
 class _ReportsScreenState extends State<ReportsScreen> {
   String _query = '';
+  DateTimeRange? _range; // فلتر بالتاريخ (من - إلى)، فاضي = كل السنين
+  int _limit = 100; // عدد الفواتير المعروضة، وزرار "عرض المزيد" بيزوّده
+
+  String _day(DateTime d) => arabicDigits('${d.day}/${d.month}/${d.year}');
+
+  Future<void> _pickRange() async {
+    final now = DateTime.now();
+    final all = widget.store.data.sales;
+    final first = all.isEmpty ? DateTime(now.year - 1) : all.map((x) => x.date).reduce((a, b) => a.isBefore(b) ? a : b);
+    final r = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(first.year, 1, 1),
+      lastDate: DateTime(now.year + 1, 12, 31),
+      initialDateRange: _range,
+      helpText: 'اختار فترة الفواتير',
+    );
+    if (r != null) {
+      setState(() {
+        _range = r;
+        _limit = 100;
+      });
+    }
+  }
 
   Widget _summary(String title, Color color, Map<String, String> rows) => SizedBox(
         width: 340,
@@ -150,12 +173,22 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final store = widget.store;
     final d = store.data;
     final manager = store.user?.isManager ?? false;
-    final invoices = d.sales
-        .where(
-          (s) => invoiceLabel(s.number).toLowerCase().contains(_query.toLowerCase()) || '${s.number}'.contains(_query) || s.customerName.contains(_query) || s.customerPhone.contains(_query),
-        )
-        .take(200)
-        .toList();
+    final q = _query.toLowerCase();
+    final from = _range == null ? null : DateTime(_range!.start.year, _range!.start.month, _range!.start.day);
+    final to = _range == null ? null : DateTime(_range!.end.year, _range!.end.month, _range!.end.day + 1);
+    final matched = d.sales.where((s) {
+      if (from != null && s.date.isBefore(from)) return false;
+      if (to != null && !s.date.isBefore(to)) return false;
+      if (q.isEmpty) return true;
+      return invoiceLabel(s.number).toLowerCase().contains(q) ||
+          '${s.number}'.contains(q) ||
+          s.customerName.toLowerCase().contains(q) ||
+          s.customerPhone.contains(q) ||
+          s.items.any((i) => i.name.toLowerCase().contains(q));
+    }).toList()
+      ..sort((a, b) => b.date.compareTo(a.date)); // الأحدث أولاً
+    final invoices = matched.take(_limit).toList();
+    final matchedTotal = money(matched.fold<double>(0, (a, x) => a + x.total));
 
     return ListView(
       padding: const EdgeInsets.all(12),
@@ -187,10 +220,41 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ],
         const SectionTitle('سجل الفواتير'),
         TextField(
-          onChanged: (v) => setState(() => _query = v.trim()),
+          onChanged: (v) => setState(() {
+            _query = v.trim();
+            _limit = 100;
+          }),
           decoration: const InputDecoration(
-            hintText: 'بحث برقم الفاتورة أو اسم العميل',
+            hintText: 'بحث برقم الفاتورة أو اسم العميل أو المنتج',
             prefixIcon: Icon(Icons.search),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _pickRange,
+                icon: const Icon(Icons.date_range, size: 18),
+                label: Text(_range == null ? 'كل السنين - اختار فترة' : '${_day(_range!.start)}  ←  ${_day(_range!.end)}'),
+              ),
+              if (_range != null)
+                TextButton.icon(
+                  onPressed: () => setState(() {
+                    _range = null;
+                    _limit = 100;
+                  }),
+                  icon: const Icon(Icons.close, size: 18),
+                  label: const Text('إلغاء الفلتر'),
+                ),
+              Text(
+                '${arabicDigits('${matched.length}')} فاتورة${manager ? ' • إجمالي ${egp(matchedTotal)}' : ''}',
+                style: TextStyle(fontSize: 12.5, color: Theme.of(context).hintColor),
+              ),
+            ],
           ),
         ),
         if (invoices.isEmpty) const EmptyState('لا توجد فواتير'),
@@ -278,6 +342,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   ),
                 ],
               ),
+            ),
+          ),
+        if (matched.length > invoices.length)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: OutlinedButton.icon(
+              onPressed: () => setState(() => _limit += 100),
+              icon: const Icon(Icons.expand_more),
+              label: Text('عرض المزيد (باقي ${arabicDigits('${matched.length - invoices.length}')} فاتورة)'),
             ),
           ),
       ],

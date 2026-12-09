@@ -41,16 +41,6 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _askNotifications());
-    // الأرشفة التلقائية للمدير بس، بعد 20 ثانية علشان المزامنة تكون سحبت آخر تغييرات.
-    Future<void>.delayed(const Duration(seconds: 20), _autoArchive);
-  }
-
-  void _autoArchive() {
-    if (!mounted) return;
-    final store = widget.store;
-    if (!(store.user?.isManager ?? false)) return;
-    final n = store.mutate((d) => d.runAutoArchive());
-    if (n > 0) toast(context, 'تمت الأرشفة التلقائية: اتمسح $n سجل قديم وفضل ملخص الشهور');
   }
 
   Future<void> _askNotifications() async {
@@ -97,7 +87,8 @@ class _HomeScreenState extends State<HomeScreen> {
         () => ReportsScreen(store: store),
       ),
       if (manager) _Tab('analysis', 'تقارير المدة', Icons.bar_chart, () => AnalysisScreen(store: store)),
-      if (manager) _Tab('archive', 'ملخص الشهور', Icons.inventory, () => ArchiveScreen(store: store)),
+      if (manager && store.data.settings.archive.isNotEmpty)
+        _Tab('archive', 'ملخص الشهور', Icons.inventory, () => ArchiveScreen(store: store)),
       _Tab('customers', 'العملاء', Icons.groups, () => CustomersScreen(store: store)),
       _Tab('credit', 'حسابات الأجل', Icons.account_balance_wallet, () => CreditScreen(store: store)),
       if (manager) _Tab('suppliers', 'الموردين', Icons.local_shipping, () => SuppliersScreen(store: store)),

@@ -20,6 +20,8 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
   final _price = TextEditingController();
   final _paid = TextEditingController();
   int? _supplier;
+  int _limit = 100;
+  double _packFactor = 1; // للمنتج متعدد الوحدات: معامل وحدة الشراء (1 = الأساسية)
 
   @override
   void dispose() {
@@ -31,6 +33,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
 
   void _add() {
     final p = widget.store.data.product(_product ?? -1);
+    final pack = p != null && p.hasUnits && _packFactor != 1;
     final ok = guard(
       context,
       () => widget.store.mutate(
@@ -38,7 +41,8 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
           _product ?? -1,
           parseNum(_qty.text) ?? 0,
           parseNum(_price.text) ?? 0,
-          unit: (p != null && p.isBulk) ? _unit : (p?.isMeter == true ? soldMeter : (p?.isKilo == true ? soldKilo : soldUnit)),
+          unit: pack ? soldPack : ((p != null && p.isBulk) ? _unit : (p?.isMeter == true ? soldMeter : (p?.isKilo == true ? soldKilo : soldUnit))),
+          packFactor: pack ? _packFactor : 1,
           supplierId: _supplier,
           paid: _paid.text.trim().isEmpty ? null : parseNum(_paid.text),
         ),
@@ -60,8 +64,14 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     final p = d.product(_product ?? -1);
     final bulk = p?.isBulk ?? false;
     final bag = bulk && _unit == soldBag;
+    final units = (p != null && p.hasUnits) ? p.sellUnits : const <SellUnit>[];
+    if (units.isNotEmpty && !units.any((u) => u.factor == _packFactor)) _packFactor = 1;
+    final sel = units.where((u) => u.factor == _packFactor).firstOrNull;
+    final packSel = sel != null && !sel.isBase;
 
-    final qtyLabel = bag
+    final qtyLabel = packSel
+        ? 'عدد ${sel!.name}'
+        : bag
         ? 'عدد الشكائر'
         : bulk
             ? 'الوزن (كجم)'
@@ -70,7 +80,9 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                 : (p?.isKilo ?? false)
                     ? 'الكمية (كجم)'
                     : 'الكمية';
-    final priceLabel = bag
+    final priceLabel = packSel
+        ? 'سعر شراء ${sel!.name}'
+        : bag
         ? 'سعر شراء الشيكارة'
         : bulk
             ? 'سعر شراء الكيلو'
@@ -106,6 +118,21 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
             ],
             onChanged: (v) => setState(() => _product = v),
           ),
+          if (units.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  for (final u in units.reversed)
+                    ChoiceChip(
+                      label: Text(u.isBase ? 'شراء بال${u.name}' : 'شراء بال${u.name} (${num2(u.factor)})'),
+                      selected: u.factor == _packFactor,
+                      onSelected: (_) => setState(() => _packFactor = u.factor),
+                    ),
+                ],
+              ),
+            ),
           if (bulk)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 5),
@@ -131,6 +158,14 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
             onChanged: (v) => setState(() => _supplier = v),
           ),
           field(_paid, 'المبلغ المدفوع للمورد (سيبه فاضي لو دفعت بالكامل)', number: true, onSubmitted: (_) => _add()),
+          if (packSel && qty != null && qty > 0)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                'هيتضاف للمخزن: ${num2(qty * sel!.factor)} ${p.unitName} (${p.qtyText(qty * sel!.factor)})',
+                style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+              ),
+            ),
           if (bag && qty != null && qty > 0)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
@@ -143,7 +178,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
         ],
         const SectionTitle('سجل المشتريات'),
         if (d.purchases.isEmpty) const EmptyState('لا توجد مشتريات مسجلة بعد'),
-        for (final x in d.purchases.take(200))
+        for (final x in d.purchases.take(_limit))
           Card(
             child: ListTile(
               title: Text(x.productName),
@@ -156,6 +191,15 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                 egp(x.total),
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
+            ),
+          ),
+        if (d.purchases.length > _limit)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: OutlinedButton.icon(
+              onPressed: () => setState(() => _limit += 100),
+              icon: const Icon(Icons.expand_more),
+              label: Text('عرض المزيد (باقي ${d.purchases.length - _limit})'),
             ),
           ),
       ],

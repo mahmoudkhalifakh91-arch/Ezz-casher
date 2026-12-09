@@ -58,7 +58,9 @@ class InvoicePage extends StatelessWidget {
 
   Widget _itemRow(SaleItem it) {
     final unit = it.unitLabel.isEmpty ? 'وحدة' : it.unitLabel;
-    final bagInfo = (it.soldAs == soldBag && it.bagWeightKg > 0) ? ' (${num2(it.bagWeightKg)} كجم)' : '';
+    final bagInfo = (it.soldAs == soldBag && it.bagWeightKg > 0)
+        ? ' (${num2(it.bagWeightKg)} كجم)'
+        : (it.soldAs == soldPack ? ' (${num2(it.factor)} وحدة)' : '');
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 8),
       decoration: const BoxDecoration(

@@ -9,6 +9,7 @@ import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'bulk_dialog.dart';
+import 'unit_dialog.dart';
 import '../core/responsive.dart';
 
 class SalesScreen extends StatefulWidget {
@@ -33,6 +34,8 @@ class _SalesScreenState extends State<SalesScreen> {
   void _add(Product p) {
     if (p.isBulk) {
       showBulkDialog(context, widget.store, p);
+    } else if (p.hasUnits) {
+      showUnitDialog(context, widget.store, p);
     } else {
       guard(context, () => widget.store.addToCart(p.id));
     }
@@ -42,9 +45,16 @@ class _SalesScreenState extends State<SalesScreen> {
   void _onSubmit(String value) {
     final code = value.trim();
     if (code.isEmpty) return;
-    final matches = widget.store.data.products.where((p) => p.barcode == code);
+    final matches = widget.store.data.products.where((p) => p.barcode == code || p.units.any((u) => u.barcode == code));
     if (matches.isNotEmpty) {
-      _add(matches.first);
+      final p = matches.first;
+      final hit = p.hasUnits ? p.sellUnits.where((u) => u.barcode == code && !u.isBase).firstOrNull : null;
+      if (hit != null) {
+        // باركود وحدة معيّنة (القاروصة مثلاً): تتضاف مباشرة
+        guard(context, () => widget.store.addUnitLine(p, hit, 1));
+      } else {
+        _add(p);
+      }
       _search.clear();
       setState(() {});
     }
@@ -199,7 +209,22 @@ class _SalesScreenState extends State<SalesScreen> {
                                     ),
                                   ],
                                 )
-                              : Text(
+                              : p.hasUnits
+                                  ? Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        for (final u in p.sellUnits.reversed.take(3))
+                                          Text(
+                                            '${u.name}: ${egp(u.price)}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: u.isBase
+                                                ? TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: scheme.primary)
+                                                : TextStyle(fontSize: 11.5, color: hint),
+                                          ),
+                                      ],
+                                    )
+                                  : Text(
                                   p.isMeter ? '${egp(p.sellPrice)} / متر' : (p.isKilo ? '${egp(p.sellPrice)} / كجم' : egp(p.sellPrice)),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -218,7 +243,7 @@ class _SalesScreenState extends State<SalesScreen> {
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Icon(
-                            p.isBulk ? Icons.scale : Icons.add_shopping_cart,
+                            p.isBulk ? Icons.scale : (p.hasUnits ? Icons.layers : Icons.add_shopping_cart),
                             size: 16,
                             color: scheme.onPrimary,
                           ),
@@ -448,7 +473,7 @@ class _CartPanelState extends State<CartPanel> {
   }
 
   Future<void> _editQuantity(CartLine l, Product p) async {
-    final unit = p.labelFor(l.soldAs);
+    final unit = l.label(p);
     final c = TextEditingController(text: num2(l.quantity));
     final value = await showDialog<String>(
       context: context,
@@ -481,7 +506,7 @@ class _CartPanelState extends State<CartPanel> {
   Widget _cartLine(CartLine l, Product p, Color border) {
     final store = widget.store;
     final hint = Theme.of(context).hintColor;
-    final unit = p.labelFor(l.soldAs);
+    final unit = l.label(p);
     final step = (l.soldAs == soldKilo || l.soldAs == soldMeter) ? 0.5 : 1.0;
     final bag = l.soldAs == soldBag;
     return Container(
@@ -505,7 +530,7 @@ class _CartPanelState extends State<CartPanel> {
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     Text(
-                      '${egp(l.unitPrice)} / $unit${bag ? ' (${num2(l.bagWeightKg)} كجم)' : ''}',
+                      '${egp(l.unitPrice)} / $unit${bag ? ' (${num2(l.bagWeightKg)} كجم)' : ''}${l.soldAs == soldPack ? ' (${num2(l.factor)} ${p.unitName})' : ''}',
                       style: TextStyle(fontSize: 11.5, color: hint),
                     ),
                     if (l.note.isNotEmpty)
@@ -523,6 +548,28 @@ class _CartPanelState extends State<CartPanel> {
               ),
             ],
           ),
+          if (p.hasUnits) ...[
+            const SizedBox(height: 6),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final u in p.sellUnits.reversed)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 6),
+                      child: ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('${u.name} • ${egp(u.price)}', style: const TextStyle(fontSize: 12)),
+                        selected: (l.stockFactor - u.factor).abs() < 0.0001,
+                        onSelected: (l.stockFactor - u.factor).abs() < 0.0001
+                            ? null
+                            : (_) => guard(context, () => store.changeLineUnit(l.id, u)),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 6),
           Row(
             children: [

@@ -197,131 +197,6 @@ class PosData {
     return n;
   }
 
-  // ---------- الأرشفة: ملخص شهري بدل الفواتير القديمة ----------
-  static String monthKey(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
-
-  static String _dateKey(DateTime d) =>
-      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-
-  /// مواعيد الأرشفة 1 يناير و1 يوليو (كل 6 شهور). تاريخ القطع = أحدث موعد ناقص 3 شهور،
-  /// وكل الفواتير والمشتريات قبله بتتمسح ويتبقى ملخصها الشهري. (مثلاً يوم 1/7/2027 بيتمسح يناير وفبراير ومارس.)
-  static DateTime archiveCutoffFor(DateTime now) {
-    final boundaryMonth = now.month >= 7 ? 7 : 1;
-    return DateTime(now.year, boundaryMonth - 3, 1);
-  }
-
-  /// معاينة اللي هيتأرشف قبل [cutoff].
-  ({int sales, int returns, int purchases}) archivePreview(DateTime cutoff) {
-    final nums = <int>{
-      for (final s in sales)
-        if (s.date.isBefore(cutoff)) s.number,
-    };
-    return (
-      sales: nums.length,
-      returns: returns.where((r) => nums.contains(r.saleNumber)).length,
-      purchases: purchases.where((p) => p.date.isBefore(cutoff)).length,
-    );
-  }
-
-  /// بيحفظ ملخص كل شهر (مبيعات، مشتريات، ربح، عدد الفواتير) وبيمسح الفواتير والمرتجعات والمشتريات
-  /// اللي قبل [cutoff]. المخزون مبيتمسّش، وديون العملاء والموردين بتتحفظ كرصيد مرحّل.
-  /// بيرجّع عدد السجلات اللي اتمسحت.
-  int archiveBefore(DateTime cutoff) {
-    final oldSales = sales.where((s) => s.date.isBefore(cutoff)).toList();
-    final oldNums = <int>{for (final s in oldSales) s.number};
-    final oldReturns = returns.where((r) => oldNums.contains(r.saleNumber)).toList();
-    final oldPurchases = purchases.where((p) => p.date.isBefore(cutoff)).toList();
-    if (oldSales.isEmpty && oldPurchases.isEmpty) return 0;
-
-    final byMonth = <String, MonthSummary>{};
-    void add(MonthSummary m) {
-      final cur = byMonth[m.month];
-      byMonth[m.month] = cur == null ? m : cur.plus(m);
-    }
-
-    final saleMonth = <int, String>{};
-    for (final s in oldSales) {
-      final k = monthKey(s.date);
-      saleMonth[s.number] = k;
-      add(MonthSummary(month: k, sales: s.total, profit: s.profit, invoices: 1));
-    }
-    for (final r in oldReturns) {
-      final k = saleMonth[r.saleNumber] ?? monthKey(r.date);
-      add(MonthSummary(month: k, sales: -r.refund, profit: -r.profitLoss));
-    }
-    for (final p in oldPurchases) {
-      add(MonthSummary(month: monthKey(p.date), purchases: p.total));
-    }
-
-    // الديون الحالية قبل المسح، علشان نرحّلها كرصيد افتتاحي
-    final custIds = <int>{};
-    for (final s in oldSales) {
-      final id = s.customerId;
-      if (id != null) custIds.add(id);
-    }
-    for (final r in oldReturns) {
-      final id = r.customerId;
-      if (id != null) custIds.add(id);
-    }
-    final supIds = <int>{};
-    for (final p in oldPurchases) {
-      final id = p.supplierId;
-      if (id != null) supIds.add(id);
-    }
-    final custBefore = <int, double>{for (final id in custIds) id: customerDebt(id)};
-    final supBefore = <int, double>{for (final id in supIds) id: supplierBalance(id)};
-
-    sales.removeWhere((s) => s.date.isBefore(cutoff));
-    returns.removeWhere((r) => oldNums.contains(r.saleNumber));
-    purchases.removeWhere((p) => p.date.isBefore(cutoff));
-
-    for (final id in custIds) {
-      final i = customers.indexWhere((c) => c.id == id);
-      if (i < 0) continue;
-      customers[i] = customers[i].withOpening(money((custBefore[id] ?? 0) - _customerFlow(id)));
-    }
-    for (final id in supIds) {
-      final i = suppliers.indexWhere((x) => x.id == id);
-      if (i < 0) continue;
-      suppliers[i] = suppliers[i].withOpening(money((supBefore[id] ?? 0) - _supplierFlow(id)));
-    }
-
-    final merged = <String, MonthSummary>{for (final m in settings.archive) m.month: m};
-    byMonth.forEach((k, m) {
-      final cur = merged[k];
-      merged[k] = cur == null ? m : cur.plus(m);
-    });
-    settings.archive = merged.values.toList()..sort((a, b) => a.month.compareTo(b.month));
-
-    final n = oldSales.length + oldReturns.length + oldPurchases.length;
-    addLog('أرشفة', '${oldSales.length} فاتورة و${oldPurchases.length} شراء قبل ${_dateKey(cutoff)}');
-    return n;
-  }
-
-  /// أرشفة يدوية بنفس القاعدة (كل اللي أقدم من تاريخ القطع الحالي).
-  int archiveNow({DateTime? now}) {
-    final cutoff = archiveCutoffFor(now ?? DateTime.now());
-    final n = archiveBefore(cutoff);
-    final last = DateTime.tryParse(settings.archiveCutoff);
-    if (last == null || cutoff.isAfter(last)) settings.archiveCutoff = _dateKey(cutoff);
-    return n;
-  }
-
-  /// بتتنادى لما المدير يفتح التطبيق: لو جه موعد أرشفة جديد بتأرشف، وغير كده مبتعملش حاجة.
-  /// أول مرة بس بتسجّل التاريخ من غير ما تمسح أي حاجة، علشان محدش يتفاجئ بمسح بيانات موجودة.
-  int runAutoArchive({DateTime? now}) {
-    final cutoff = archiveCutoffFor(now ?? DateTime.now());
-    final last = DateTime.tryParse(settings.archiveCutoff);
-    if (last == null) {
-      settings.archiveCutoff = _dateKey(cutoff);
-      return 0;
-    }
-    if (!cutoff.isAfter(last)) return 0;
-    final n = archiveBefore(cutoff);
-    settings.archiveCutoff = _dateKey(cutoff);
-    return n;
-  }
-
   int newId() => nextId++;
 
   /// تسجيل نشاط (آخر 500 عملية بس).
@@ -364,8 +239,34 @@ class PosData {
     } else if (!p.isMeter && !p.isKilo && p.stock != p.stock.roundToDouble()) {
       throw PosException('كمية القطع لازم تكون رقم صحيح');
     }
-    if (p.barcode.isNotEmpty && products.any((x) => x.id != p.id && x.barcode == p.barcode)) {
-      throw PosException('الباركود مستخدم لمنتج آخر');
+    if (p.units.isNotEmpty) {
+      if (p.sellMode != modeUnit) throw PosException('الوحدات المتعددة للبيع بالقطعة فقط');
+      final names = <String>{p.unitName.trim()};
+      final factors = <double>{1};
+      var prev = 1.0;
+      for (final u in p.units) {
+        final n = u.name.trim();
+        if (n.isEmpty) throw PosException('ادخل اسم كل وحدة');
+        if (!u.factor.isFinite || u.factor <= 1 || u.factor != u.factor.roundToDouble()) {
+          throw PosException('عدد الوحدات الأساسية في \"$n\" لازم يكون رقم صحيح أكبر من 1');
+        }
+        if (u.factor <= prev) throw PosException('رتّب الوحدات من الأصغر للأكبر (\"$n\" لازم تكون أكبر من اللي قبلها)');
+        if (u.price <= 0 || !u.price.isFinite) throw PosException('ادخل سعر بيع \"$n\"');
+        if (!names.add(n)) throw PosException('اسم الوحدة \"$n\" مكرر');
+        if (!factors.add(u.factor)) throw PosException('وحدتين بنفس الحجم');
+        prev = u.factor;
+      }
+    }
+    final codes = <String>[
+      if (p.barcode.isNotEmpty) p.barcode,
+      for (final u in p.units)
+        if (u.barcode.isNotEmpty) u.barcode,
+    ];
+    if (codes.toSet().length != codes.length) throw PosException('الباركود مكرر في نفس المنتج');
+    for (final c in codes) {
+      if (products.any((x) => x.id != p.id && (x.barcode == c || x.units.any((u) => u.barcode == c)))) {
+        throw PosException('الباركود مستخدم لمنتج آخر');
+      }
     }
     final i = products.indexWhere((x) => x.id == p.id);
     if (i >= 0) {
@@ -414,8 +315,9 @@ class PosData {
           sellPrice: l.unitPrice,
           buyPrice: l.unitCost,
           soldAs: l.soldAs,
-          unitLabel: p.labelFor(l.soldAs),
+          unitLabel: l.label(p),
           bagWeightKg: l.bagWeightKg,
+          factor: l.factor,
           note: l.note,
           partNo: p.partNo,
           warrantyDays: p.warrantyDays,
@@ -481,10 +383,10 @@ class PosData {
       final it = old.items[k];
       final q = money(quantities[k]);
       if (q < 0) throw PosException('الكمية لا يمكن أن تكون سالبة');
-      if ((it.soldAs == soldUnit || it.soldAs == soldBag) && q != q.roundToDouble()) {
+      if (it.isWhole && q != q.roundToDouble()) {
         throw PosException('الكمية لازم تكون رقم صحيح في "${it.name}"');
       }
-      final factor = it.soldAs == soldBag ? it.bagWeightKg : 1.0;
+      final factor = it.stockFactor;
       final extra = (q - it.quantity) * factor; // موجب = سحب إضافي من المخزن
       final left = (avail[it.productId] ?? 0) - extra;
       if (extra > 0 && left < -0.0001) {
@@ -497,7 +399,7 @@ class PosData {
     _checkDiscount(discount, items);
     for (var k = 0; k < old.items.length; k++) {
       final it = old.items[k];
-      final factor = it.soldAs == soldBag ? it.bagWeightKg : 1.0;
+      final factor = it.stockFactor;
       _adjustStock(it.productId, (it.quantity - money(quantities[k])) * factor);
     }
     final updated = Sale(
@@ -535,6 +437,7 @@ class PosData {
     double quantity,
     double price, {
     String unit = soldUnit,
+    double packFactor = 1,
     int? supplierId,
     double? paid,
     DateTime? now,
@@ -544,8 +447,18 @@ class PosData {
       throw PosException('ادخل بيانات صحيحة');
     }
     final String u;
+    var factor = 1.0;
+    var label = '';
     if (p.isBulk) {
       u = unit == soldBag ? soldBag : soldKilo;
+    } else if (unit == soldPack) {
+      // شراء بوحدة أكبر (علبة / قاروصة): لازم تكون من وحدات المنتج
+      final su = p.hasUnits ? p.sellUnitByFactor(packFactor) : null;
+      if (su == null || su.isBase) throw PosException('وحدة الشراء غير موجودة في المنتج');
+      if (quantity != quantity.roundToDouble()) throw PosException('كمية القطع لازم تكون رقم صحيح');
+      u = soldPack;
+      factor = su.factor;
+      label = su.name;
     } else {
       u = p.isMeter ? soldMeter : (p.isKilo ? soldKilo : soldUnit);
       if (!p.isMeter && !p.isKilo && quantity != quantity.roundToDouble()) {
@@ -558,8 +471,8 @@ class PosData {
     if (paid != null && paid < totalCost - 0.004 && supplierId == null) {
       throw PosException('اختار المورد للشراء بالأجل');
     }
-    final added = u == soldBag ? quantity * p.bagWeightKg : quantity;
-    final costPerStockUnit = u == soldBag ? price / p.bagWeightKg : price;
+    final added = u == soldBag ? quantity * p.bagWeightKg : (u == soldPack ? quantity * factor : quantity);
+    final costPerStockUnit = u == soldBag ? price / p.bagWeightKg : (u == soldPack ? price / factor : price);
     purchases.insert(
       0,
       Purchase(
@@ -570,8 +483,9 @@ class PosData {
         price: price,
         date: now ?? DateTime.now(),
         unit: u,
-        unitLabel: p.labelFor(u),
+        unitLabel: label.isNotEmpty ? label : p.labelFor(u),
         bagWeightKg: p.bagWeightKg,
+        factor: factor,
         supplierId: supplierId,
         paidAmount: (paid == null || paid >= totalCost) ? null : money(paid),
       ),
@@ -769,7 +683,7 @@ class PosData {
       final q = money(quantities[k]);
       if (q < 0) throw PosException('الكمية لا يمكن أن تكون سالبة');
       if (q == 0) continue;
-      if ((it.soldAs == soldUnit || it.soldAs == soldBag) && q != q.roundToDouble()) {
+      if (it.isWhole && q != q.roundToDouble()) {
         throw PosException('الكمية لازم تكون رقم صحيح في \"${it.name}\"');
       }
       final left = money(it.quantity - returnedQty(saleNumber, k));
@@ -783,6 +697,7 @@ class PosData {
         soldAs: it.soldAs,
         unitLabel: it.unitLabel,
         bagWeightKg: it.bagWeightKg,
+        factor: it.factor,
         note: it.note,
         partNo: it.partNo,
         warrantyDays: it.warrantyDays,
