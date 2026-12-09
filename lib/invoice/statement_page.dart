@@ -41,7 +41,8 @@ String _shortDate(DateTime d) => arabicDigits('${d.day}/${d.month}/${d.year}');
 
 /// حركات في كل صفحة. الكشف الطويل بيتقسم لصفحات بنفس المقاس (80mm الافتراضي أو A4).
 const int statementRowsPerPage = 16;
-const int statementRowsPerPageA4 = 14;
+const int statementRowsPerPageA4 = 16;
+const int statementRowsFirstA4 = 11;
 
 /// A4 بدقة 96dpi (794 × 1123 بكسل منطقي = 210 × 297 مم).
 const double a4Width = 794, a4Height = 1123;
@@ -78,6 +79,7 @@ class StatementPage extends StatelessWidget {
     required this.a4,
     required this.periodText,
     required this.balanceTitle,
+    required this.opening,
   });
 
   final AppSettings settings;
@@ -94,6 +96,9 @@ class StatementPage extends StatelessWidget {
 
   /// نص الفترة (فاضي = كل الحركات)، وعنوان الرصيد النهائي.
   final String periodText, balanceTitle;
+
+  /// رصيد أول الفترة (صفر لو مفيش فلتر تاريخ).
+  final double opening;
 
   /// بيقسم الكشف لصفحات جاهزة للعرض/الطباعة.
   /// [from] و[to] فلتر التاريخ (شاملين اليومين). الحركات اللي قبل [from] بتتلخص في سطر «رصيد سابق».
@@ -140,7 +145,9 @@ class StatementPage extends StatelessWidget {
     }
 
     final perPage = a4 ? statementRowsPerPageA4 : statementRowsPerPage;
-    final pages = all.isEmpty ? 1 : (all.length / perPage).ceil();
+    final firstPer = a4 ? statementRowsFirstA4 : perPage;
+    final pages = all.length <= firstPer ? 1 : 1 + ((all.length - firstPer) / perPage).ceil();
+    List<_Row> slice(int i) => i == 0 ? all.take(firstPer).toList() : all.skip(firstPer + (i - 1) * perPage).take(perPage).toList();
     final now = DateTime.now();
     final period = !filtered
         ? ''
@@ -160,7 +167,7 @@ class StatementPage extends StatelessWidget {
           partyName: partyName,
           phone: phone,
           balanceLabel: balanceLabel,
-          rows: all.skip(i * perPage).take(perPage).toList(),
+          rows: slice(i),
           first: i == 0,
           last: i == pages - 1,
           pageNo: i + 1,
@@ -173,6 +180,7 @@ class StatementPage extends StatelessWidget {
           a4: a4,
           periodText: period,
           balanceTitle: balanceTitle,
+          opening: carry,
         ),
     ];
   }
@@ -206,65 +214,6 @@ class StatementPage extends StatelessWidget {
         flex: flex,
         child: Text(t, textAlign: a, style: const TextStyle(color: _muted, fontWeight: FontWeight.w500)),
       );
-
-  Widget _wideHead() => Container(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-        decoration: const BoxDecoration(
-          color: Color(0xFFF1F5F9),
-          border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
-        ),
-        child: Row(
-          children: [
-            _head('التاريخ', 2, TextAlign.start),
-            _head('البيان', 6, TextAlign.start),
-            _head('مستحق (+)', 2, TextAlign.center),
-            _head('مسدد (-)', 2, TextAlign.center),
-            _head('الرصيد', 2, TextAlign.left),
-          ],
-        ),
-      );
-
-  Widget _wideRow(_Row r) {
-    final e = r.e;
-    final hasDate = e.date.year > 1971;
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: _rowLine))),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(flex: 2, child: Text(hasDate ? _shortDate(e.date) : '', style: const TextStyle(fontSize: 11.5))),
-          Expanded(
-            flex: 6,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(e.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                if (e.detail.isNotEmpty) Text(e.detail, style: const TextStyle(fontSize: 10.5, color: _muted)),
-              ],
-            ),
-          ),
-          Expanded(
-            flex: 2,
-            child: Text(
-              e.plus > 0 ? _n(e.plus) : '',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontWeight: FontWeight.w700, color: _red),
-            ),
-          ),
-          Expanded(
-            flex: 2,
-            child: Text(
-              e.minus > 0 ? _n(e.minus) : '',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontWeight: FontWeight.w700, color: _green),
-            ),
-          ),
-          Expanded(flex: 2, child: Text(_n(r.running), textAlign: TextAlign.left, style: const TextStyle(fontWeight: FontWeight.w700))),
-        ],
-      ),
-    );
-  }
 
   Widget _entryRow(_Row r) {
     final e = r.e;
@@ -315,8 +264,230 @@ class StatementPage extends StatelessWidget {
     );
   }
 
+  // ---------- تصميم A4 (كشف حساب بجدول: مدين / دائن / رصيد) ----------
+  static const _line = Color(0xFFCBD5E1);
+
+  Widget _infoCell(String k, String v, {bool bold = false}) => Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            children: [
+              Text(k, style: const TextStyle(color: _muted, fontSize: 12)),
+              const SizedBox(width: 8),
+              Flexible(child: Text(v, style: TextStyle(fontSize: 12.5, fontWeight: bold ? FontWeight.w700 : FontWeight.w500))),
+            ],
+          ),
+        ),
+      );
+
+  Widget _sumBox(String label, double value, {bool dark = false}) => Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          decoration: BoxDecoration(
+            color: dark ? _ink : Colors.white,
+            border: Border.all(color: dark ? _ink : _line),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: dark ? Colors.white70 : _muted)),
+              const SizedBox(height: 4),
+              Text(
+                _m(value),
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: dark ? Colors.white : _ink),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  Widget _a4Row(_Row r) {
+    final e = r.e;
+    final hasDate = e.date.year > 1971;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: _rowLine))),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(flex: 2, child: Text(hasDate ? _shortDate(e.date) : '', style: const TextStyle(fontSize: 12))),
+          Expanded(
+            flex: 5,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(e.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                if (e.detail.isNotEmpty) Text(e.detail, style: const TextStyle(fontSize: 10.5, color: _muted)),
+              ],
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text(e.plus > 0 ? _n(e.plus) : '', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600, color: _red)),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text(e.minus > 0 ? _n(e.minus) : '', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600, color: _green)),
+          ),
+          Expanded(flex: 2, child: Text(_n(r.running), textAlign: TextAlign.left, style: const TextStyle(fontWeight: FontWeight.w700))),
+        ],
+      ),
+    );
+  }
+
+  Widget _a4Table() => Container(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+        color: const Color(0xFFF1F5F9),
+        child: Row(
+          children: [
+            _head('التاريخ', 2, TextAlign.start),
+            _head('البيان', 5, TextAlign.start),
+            _head('مدين', 2, TextAlign.center),
+            _head('دائن', 2, TextAlign.center),
+            _head('الرصيد', 2, TextAlign.left),
+          ],
+        ),
+      );
+
+
+  /// شعار التطبيق (يمين) — الشعار الثابت بتاع Khalifa Tech.
+  Widget _appLogo(double h) => Image.asset(
+        'assets/logo.png',
+        height: h,
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+      );
+
+  /// شعار المحل (النص) لو المحل رافع شعار.
+  Widget _storeLogo(double h) => logo == null ? const SizedBox.shrink() : Image.memory(logo!, height: h, fit: BoxFit.contain);
+
+  Widget _buildA4() {
+    final thanks = settings.thanksText.replaceAll('\n', ' ').trim();
+    return Container(
+      width: a4Width,
+      constraints: const BoxConstraints(minHeight: a4Height),
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(40, 40, 40, 28),
+      child: DefaultTextStyle(
+        style: const TextStyle(fontFamily: 'Cairo', fontSize: 13, color: _ink, height: 1.5),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                SizedBox(width: 170, child: Align(alignment: AlignmentDirectional.centerStart, child: _appLogo(42))),
+                Expanded(
+                  child: Column(
+                    children: [
+                      if (logo != null) Padding(padding: const EdgeInsets.only(bottom: 4), child: _storeLogo(48)),
+                      Text(settings.storeName, textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  width: 170,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Text('كشف حساب', style: TextStyle(fontSize: first ? 26 : 18, fontWeight: FontWeight.w800)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Container(height: 2, color: _ink),
+            const SizedBox(height: 16),
+            if (!first) ...[
+              Text('$partyLabel $partyName', textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, color: _muted)),
+              const SizedBox(height: 10),
+            ],
+            if (first) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(border: Border.all(color: _line), borderRadius: BorderRadius.circular(8)),
+                child: Column(
+                  children: [
+                    Row(children: [
+                      _infoCell(partyLabel, partyName, bold: true),
+                      phone.isNotEmpty ? _infoCell('الهاتف:', phone) : const Expanded(child: SizedBox()),
+                    ]),
+                    Row(children: [
+                      _infoCell('الفترة:', periodText.isEmpty ? 'كل الحركات' : periodText),
+                      _infoCell('تاريخ الطباعة:', arDateTime(printedAt)),
+                    ]),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  _sumBox('رصيد أول الفترة', opening),
+                  const SizedBox(width: 10),
+                  _sumBox('إجمالي مدين', totalPlus),
+                  const SizedBox(width: 10),
+                  _sumBox('إجمالي دائن', totalMinus),
+                  const SizedBox(width: 10),
+                  _sumBox(balanceLabel.replaceAll(':', ''), balance, dark: true),
+                ],
+              ),
+              const SizedBox(height: 18),
+            ],
+            _a4Table(),
+            if (rows.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Text('لا توجد حركات', textAlign: TextAlign.center, style: TextStyle(color: _muted)),
+              ),
+            for (final r in rows) _a4Row(r),
+            const SizedBox(height: 16),
+            if (last) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(color: _ink, borderRadius: BorderRadius.circular(8)),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: Text(balanceTitle.replaceAll(':', ''),
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white)),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(_m(balance), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white)),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                thanks.isEmpty ? settings.storeName : '$thanks — ${settings.storeName}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 11, color: _muted),
+              ),
+            ] else
+              const Text('يتبع في الصفحة التالية', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: _muted)),
+            if (pages > 1) ...[
+              const SizedBox(height: 6),
+              Text('صفحة ${arabicDigits('$pageNo')} من ${arabicDigits('$pages')}',
+                  textAlign: TextAlign.center, style: const TextStyle(fontSize: 10, color: _muted)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (a4) {
+      return Directionality(
+        textDirection: TextDirection.rtl,
+        child: MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.noScaling),
+          child: _buildA4(),
+        ),
+      );
+    }
     return Directionality(
       textDirection: TextDirection.rtl,
       child: MediaQuery(
@@ -335,12 +506,15 @@ class StatementPage extends StatelessWidget {
                 if (first) ...[
                   Column(
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: logo != null
-                            ? Image.memory(logo!, height: 48)
-                            : Image.asset('assets/logo.png', height: 48, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          SizedBox(width: 84, child: Align(alignment: AlignmentDirectional.centerStart, child: _appLogo(24))),
+                          Expanded(child: Center(child: _storeLogo(44))),
+                          const SizedBox(width: 84),
+                        ],
                       ),
+                      const SizedBox(height: 6),
                       Text(
                         settings.storeName,
                         textAlign: TextAlign.center,
@@ -368,10 +542,7 @@ class StatementPage extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                 ],
-                if (a4)
-                  _wideHead()
-                else
-                  Container(
+                Container(
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0)))),
                     child: Row(
@@ -387,7 +558,7 @@ class StatementPage extends StatelessWidget {
                     padding: EdgeInsets.symmetric(vertical: 16),
                     child: Text('لا توجد حركات', textAlign: TextAlign.center, style: TextStyle(color: _muted)),
                   ),
-                for (final r in rows) a4 ? _wideRow(r) : _entryRow(r),
+                for (final r in rows) _entryRow(r),
                 const SizedBox(height: 12),
                 const _Dashed(),
                 const SizedBox(height: 8),
@@ -514,8 +685,8 @@ class _StatementPreviewState extends State<StatementPreview> {
   late final Uint8List? _logo =
       widget.store.data.settings.storeLogo.isEmpty ? null : base64Decode(widget.store.data.settings.storeLogo);
 
-  /// المقاس الافتراضي 80mm.
-  bool _a4 = false;
+  /// المقاس الافتراضي A4.
+  bool _a4 = true;
   DateTime? _from, _to;
   late List<StatementPage> _pages = _build();
   late List<GlobalKey> _keys = [for (final _ in _pages) GlobalKey()];
