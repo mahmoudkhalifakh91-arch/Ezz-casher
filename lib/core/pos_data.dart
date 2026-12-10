@@ -298,6 +298,8 @@ class PosData {
     String customerPhone = '',
     double? paid,
     String cashier = '',
+    String paymentMethod = '',
+    String note = '',
     DateTime? now,
   }) {
     if (cart.isEmpty) throw PosException('السلة فارغة');
@@ -364,6 +366,8 @@ class PosData {
       customerPhone: phone,
       paidAmount: isCredit ? money(paid!) : null,
       cashier: cashier,
+      paymentMethod: paymentMethod.trim(),
+      note: note.trim(),
     );
     for (final it in items) {
       _adjustStock(it.productId, -it.stockUse);
@@ -437,6 +441,8 @@ class PosData {
       customerName: old.customerName,
       customerPhone: old.customerPhone,
       cashier: old.cashier,
+      paymentMethod: old.paymentMethod,
+      note: old.note,
       paidAmount: old.paidAmount == null ? null : (old.paidAmount! > money(items.fold<double>(0, (a, x) => a + x.lineTotal) - discount) ? null : old.paidAmount),
     ); // editOpen بيرجع false: الإذن بيتستخدم مرة واحدة
     sales[i] = updated;

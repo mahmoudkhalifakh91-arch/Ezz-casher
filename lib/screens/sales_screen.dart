@@ -9,6 +9,7 @@ import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'bulk_dialog.dart';
+import 'sales_desk.dart';
 import 'unit_dialog.dart';
 import '../core/responsive.dart';
 
@@ -23,6 +24,7 @@ class _SalesScreenState extends State<SalesScreen> {
   final _search = TextEditingController();
   final _focus = FocusNode();
   String? _category; // null = كل الأصناف
+  bool _desk = true; // التصميم ذو الثلاث أقسام على الشاشات العريضة
 
   @override
   void dispose() {
@@ -362,6 +364,40 @@ class _SalesScreenState extends State<SalesScreen> {
     final store = widget.store;
     return LayoutBuilder(
       builder: (context, size) {
+        if (size.maxWidth >= Breakpoints.salesDesk) {
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                child: SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: true, label: Text('نموذج الفاتورة'), icon: Icon(Icons.receipt_long)),
+                    ButtonSegment(value: false, label: Text('شبكة المنتجات'), icon: Icon(Icons.grid_view)),
+                  ],
+                  selected: {_desk},
+                  onSelectionChanged: (v) => setState(() => _desk = v.first),
+                ),
+              ),
+              Expanded(
+                child: _desk
+                    ? SalesDesk(store: store)
+                    : Row(
+                        children: [
+                          Expanded(flex: 6, child: _products()),
+                          Expanded(
+                            flex: 5,
+                            child: Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: CartPanel(store: store, onCheckout: _checkout),
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ],
+          );
+        }
         if (size.maxWidth >= Breakpoints.splitSales) {
           return Row(
             children: [

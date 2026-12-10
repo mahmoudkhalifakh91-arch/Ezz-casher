@@ -316,6 +316,8 @@ class PosStore extends ChangeNotifier implements SyncHost {
     String customerName = '',
     String customerPhone = '',
     double? paid,
+    String paymentMethod = '',
+    String note = '',
   }) {
     final sale = mutate(
       (d) => d.completeSale(
@@ -326,6 +328,8 @@ class PosStore extends ChangeNotifier implements SyncHost {
         customerPhone: customerPhone,
         paid: paid,
         cashier: user?.username ?? '',
+        paymentMethod: paymentMethod,
+        note: note,
       ),
     );
     cart.clear();

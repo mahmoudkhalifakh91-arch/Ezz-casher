@@ -388,6 +388,9 @@ class Sale {
   final int? customerId;
   final String customerName, customerPhone, cashier;
 
+  /// طريقة دفع المبلغ المدفوع (نقدي / فيزا / تحويل...) وملاحظة الفاتورة.
+  final String paymentMethod, note;
+
   /// null = اتدفعت بالكامل. لو أقل من الإجمالي يبقى الباقي دين على العميل.
   final double? paidAmount;
 
@@ -409,6 +412,8 @@ class Sale {
     this.paidAmount,
     this.editOpen = false,
     this.editOpenBy = '',
+    this.paymentMethod = '',
+    this.note = '',
   });
 
   /// نسخة بنفس الفاتورة مع فتح/قفل التعديل.
@@ -424,6 +429,8 @@ class Sale {
         paidAmount: paidAmount,
         editOpen: open,
         editOpenBy: open ? by : '',
+        paymentMethod: paymentMethod,
+        note: note,
       );
 
   double get subtotal => money(items.fold<double>(0, (s, i) => s + i.lineTotal));
@@ -447,6 +454,8 @@ class Sale {
         'paidAmount': paidAmount,
         'editOpen': editOpen,
         'editOpenBy': editOpenBy,
+        'paymentMethod': paymentMethod,
+        'note': note,
       };
 
   factory Sale.fromJson(Map<String, dynamic> j) => Sale(
@@ -461,6 +470,8 @@ class Sale {
         paidAmount: (j['paidAmount'] as num?)?.toDouble(),
         editOpen: j['editOpen'] as bool? ?? false,
         editOpenBy: j['editOpenBy'] as String? ?? '',
+        paymentMethod: j['paymentMethod'] as String? ?? '',
+        note: j['note'] as String? ?? '',
       );
 }
 

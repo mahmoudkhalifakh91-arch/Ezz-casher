@@ -17,6 +17,7 @@ import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'invoice_page.dart' show invoiceWidth;
+import 'thermal.dart';
 
 /// حركة في كشف الحساب.
 class StatementEntry {
@@ -911,7 +912,7 @@ class _StatementPreviewState extends State<StatementPreview> {
                             borderRadius: BorderRadius.circular(8),
                             boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 12, offset: Offset(0, 3))],
                           ),
-                          child: RepaintBoundary(key: _keys[i], child: _pages[i]),
+                          child: RepaintBoundary(key: _keys[i], child: _a4 ? _pages[i] : ThermalBW(child: _pages[i])),
                         ),
                       ],
                     ],
