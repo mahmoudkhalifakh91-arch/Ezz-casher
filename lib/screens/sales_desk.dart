@@ -539,6 +539,7 @@ class _SalesDeskState extends State<SalesDesk> {
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
         children: [
           _row('عدد الأصناف:', '${store.cart.length}'),
+          _row('إجمالي الكمية:', num2(store.cart.fold<double>(0, (a, l) => a + l.quantity))),
           _row('ديون سابقة:', egp(prevDebt), color: prevDebt > 0 ? Brand.gold700 : null),
           _row('إجمالي جديد قبل الخصم:', egp(before)),
           _lbl(
