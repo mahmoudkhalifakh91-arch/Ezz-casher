@@ -185,32 +185,40 @@ class _SalesDeskState extends State<SalesDesk> {
     _payMethod = _payMethods.first;
   }
 
-  Future<void> _checkout({required bool preview}) async {
+  /// بيانات الفاتورة من الشاشة، أو null (مع رسالة) لو فيه حاجة ناقصة أو غلط.
+  ({double discount, double? paid})? _args() {
     final discount = _discountValue;
     if (store.cart.isEmpty) {
       toast(context, 'أضف منتجات للفاتورة الأول', error: true);
-      return;
+      return null;
     }
     if (discount == null) {
       toast(context, 'الخصم غير صحيح', error: true);
-      return;
+      return null;
     }
     final net = money(store.cartTotal - discount);
     final typed = _paid.text.trim().isEmpty ? null : parseNum(_paid.text);
     if (_paid.text.trim().isNotEmpty && typed == null) {
       toast(context, 'المبلغ المدفوع غير صحيح', error: true);
-      return;
+      return null;
     }
     // آجل: اللي اتدفع بس (أو صفر)، كاش: فاضي = دفع كامل
     final paid = _credit ? (typed ?? 0) : typed;
-    final Sale sale;
+    return (discount: discount, paid: paid != null && paid >= net ? null : paid);
+  }
+
+  /// معاينة قبل الحفظ: مفيش بيع بيتسجّل هنا.
+  Future<void> _preview() async {
+    final a = _args();
+    if (a == null) return;
+    final Sale draft;
     try {
-      sale = store.checkout(
-        discount: discount,
+      draft = store.previewCheckout(
+        discount: a.discount,
         customerId: _customerId,
         customerName: _customerId == null ? _cashName.text.trim() : '',
         customerPhone: _customerId == null ? _cashPhone.text.trim() : '',
-        paid: paid != null && paid >= net ? null : paid,
+        paid: a.paid,
         paymentMethod: _payMethod,
         note: _note.text,
       );
@@ -218,9 +226,46 @@ class _SalesDeskState extends State<SalesDesk> {
       toast(context, e is PosException ? e.message : '$e', error: true);
       return;
     }
-    setState(_reset);
-    toast(context, 'اكتملت عملية البيع');
-    if (preview && mounted) await showInvoice(context, store, sale);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => InvoicePreview(store: store, sale: draft, onCommit: _commit),
+      ),
+    );
+  }
+
+  /// تسجيل البيع فعلاً (بيتنادى من زراير الطباعة / الحفظ). بيرجّع الفاتورة المحفوظة.
+  Future<Sale?> _commit() async {
+    final a = _args();
+    if (a == null) return null;
+    final Sale sale;
+    try {
+      sale = store.checkout(
+        discount: a.discount,
+        customerId: _customerId,
+        customerName: _customerId == null ? _cashName.text.trim() : '',
+        customerPhone: _customerId == null ? _cashPhone.text.trim() : '',
+        paid: a.paid,
+        paymentMethod: _payMethod,
+        note: _note.text,
+      );
+    } catch (e) {
+      toast(context, e is PosException ? e.message : '$e', error: true);
+      return null;
+    }
+    if (mounted) {
+      setState(_reset);
+      toast(context, 'اكتملت عملية البيع');
+    }
+    return sale;
+  }
+
+  /// زرار "طباعة" المباشر: يسجّل البيع ويفتح الطباعة.
+  Future<void> _saveAndPrint() async {
+    final sale = await _commit();
+    if (sale == null || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => InvoicePreview(store: store, sale: sale, autoPrint: true)),
+    );
   }
 
   // ---------- عناصر الواجهة ----------
@@ -593,21 +638,29 @@ class _SalesDeskState extends State<SalesDesk> {
             TextField(controller: _note, minLines: 3, maxLines: 4, decoration: const InputDecoration(isDense: true)),
           ),
           const SizedBox(height: 14),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+            onPressed: _preview,
+            icon: const Icon(Icons.visibility_outlined, size: 18),
+            label: const Text('معاينة الفاتورة'),
+          ),
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                  onPressed: () => _checkout(preview: true),
-                  child: const Text('معاينة الفاتورة'),
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                  onPressed: _saveAndPrint,
+                  icon: const Icon(Icons.print, size: 18),
+                  label: const FittedBox(fit: BoxFit.scaleDown, child: Text('طباعة')),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: FilledButton.tonal(
-                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                  onPressed: () => _checkout(preview: false),
-                  child: const Text('حفظ بدون طباعة'),
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                  onPressed: () => _commit(),
+                  child: const FittedBox(fit: BoxFit.scaleDown, child: Text('حفظ بدون طباعة')),
                 ),
               ),
             ],

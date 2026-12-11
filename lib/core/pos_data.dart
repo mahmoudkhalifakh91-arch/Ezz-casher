@@ -290,19 +290,8 @@ class PosData {
   }
 
   // ---------- البيع ----------
-  Sale completeSale(
-    List<CartLine> cart, {
-    double discount = 0,
-    int? customerId,
-    String customerName = '',
-    String customerPhone = '',
-    double? paid,
-    String cashier = '',
-    String paymentMethod = '',
-    String note = '',
-    DateTime? now,
-  }) {
-    if (cart.isEmpty) throw PosException('السلة فارغة');
+  /// بنود الفاتورة من السلة (بيتأكد من الكميات والمخزون) من غير ما يغيّر أي حاجة.
+  List<SaleItem> _saleItems(List<CartLine> cart) {
     final items = <SaleItem>[];
     final used = <int, double>{};
     for (final l in cart) {
@@ -329,6 +318,66 @@ class PosData {
         ),
       );
     }
+    return items;
+  }
+
+  /// فاتورة مؤقتة للمعاينة قبل الحفظ: نفس شروط البيع بالظبط، لكن مفيش حاجة بتتغيّر
+  /// (المخزون، رقم الفاتورة، العملاء، السجل).
+  Sale previewSale(
+    List<CartLine> cart, {
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+    String cashier = '',
+    String paymentMethod = '',
+    String note = '',
+  }) {
+    if (cart.isEmpty) throw PosException('السلة فارغة');
+    final items = _saleItems(cart);
+    _checkDiscount(discount, items);
+    Customer? found;
+    for (final c in customers) {
+      if (c.id == customerId) found = c;
+    }
+    final name = customerName.trim();
+    final phone = customerPhone.trim();
+    final net = money(items.fold<double>(0, (a, i) => a + i.lineTotal) - discount);
+    final isCredit = paid != null && paid < net - 0.004;
+    if (isCredit && found == null && name.isEmpty && phone.isEmpty) {
+      throw PosException('ادخل اسم العميل أو رقم هاتفه للبيع بالأجل');
+    }
+    if (paid != null && (!paid.isFinite || paid < 0)) throw PosException('المبلغ المدفوع غير صحيح');
+    return Sale(
+      number: nextInvoice,
+      date: DateTime.now(),
+      items: items,
+      discount: money(discount),
+      customerId: found?.id,
+      customerName: found?.name ?? name,
+      customerPhone: found?.phone ?? phone,
+      paidAmount: isCredit ? money(paid!) : null,
+      cashier: cashier,
+      paymentMethod: paymentMethod.trim(),
+      note: note.trim(),
+    );
+  }
+
+  Sale completeSale(
+    List<CartLine> cart, {
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+    String cashier = '',
+    String paymentMethod = '',
+    String note = '',
+    DateTime? now,
+  }) {
+    if (cart.isEmpty) throw PosException('السلة فارغة');
+    final items = _saleItems(cart);
     _checkDiscount(discount, items);
     var name = customerName.trim();
     var phone = customerPhone.trim();

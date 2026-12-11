@@ -310,6 +310,28 @@ class PosStore extends ChangeNotifier implements SyncHost {
   /// عدد بنود السلة.
   int get cartCount => cart.length;
 
+  /// معاينة الفاتورة قبل الحفظ: ما بتغيّر مخزون ولا بتمسح السلة.
+  Sale previewCheckout({
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+    String paymentMethod = '',
+    String note = '',
+  }) =>
+      data.previewSale(
+        cart,
+        discount: discount,
+        customerId: customerId,
+        customerName: customerName,
+        customerPhone: customerPhone,
+        paid: paid,
+        cashier: user?.username ?? '',
+        paymentMethod: paymentMethod,
+        note: note,
+      );
+
   Sale checkout({
     double discount = 0,
     int? customerId,

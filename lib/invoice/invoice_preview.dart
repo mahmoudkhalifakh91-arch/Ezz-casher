@@ -27,9 +27,22 @@ Future<void> showInvoice(BuildContext context, PosStore store, Sale sale) => Nav
     );
 
 class InvoicePreview extends StatefulWidget {
-  const InvoicePreview({super.key, required this.store, required this.sale});
+  const InvoicePreview({
+    super.key,
+    required this.store,
+    required this.sale,
+    this.onCommit,
+    this.autoPrint = false,
+  });
   final PosStore store;
   final Sale sale;
+
+  /// لو متحدد: الفاتورة دي معاينة بس ولسه ماتسجلتش. الدالة دي بتسجّل البيع فعلاً
+  /// وبترجّع الفاتورة المحفوظة (أو null لو فشل).
+  final Future<Sale?> Function()? onCommit;
+
+  /// يفتح نافذة الطباعة أول ما الصفحة تظهر.
+  final bool autoPrint;
   @override
   State<InvoicePreview> createState() => _InvoicePreviewState();
 }
@@ -47,7 +60,11 @@ class _InvoicePreviewState extends State<InvoicePreview> {
     // نجهّز الـ PDF من أول ما المعاينة تظهر، علشان لما تدوس طباعة يبقى جاهز.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _pdfBytes().then((_) {}, onError: (_) {});
+      if (widget.autoPrint) {
+        _print();
+      } else {
+        _pdfBytes().then((_) {}, onError: (_) {});
+      }
     });
   }
 
@@ -164,6 +181,34 @@ class _InvoicePreviewState extends State<InvoicePreview> {
         );
       });
 
+  bool get _isDraft => widget.onCommit != null;
+
+  /// معاينة: حفظ البيع من غير طباعة.
+  Future<void> _commitOnly() async {
+    setState(() => _busy = true);
+    final sale = await widget.onCommit!();
+    if (!mounted) return;
+    if (sale == null) {
+      setState(() => _busy = false);
+      return;
+    }
+    Navigator.of(context).pop();
+  }
+
+  /// معاينة: حفظ البيع وفتح الطباعة.
+  Future<void> _commitAndPrint() async {
+    setState(() => _busy = true);
+    final sale = await widget.onCommit!();
+    if (!mounted) return;
+    if (sale == null) {
+      setState(() => _busy = false);
+      return;
+    }
+    await Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(builder: (_) => InvoicePreview(store: widget.store, sale: sale, autoPrint: true)),
+    );
+  }
+
   Future<void> _savePdf() => _run((bytes) async {
         if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
           final location = await getSaveLocation(suggestedName: _fileName);
@@ -188,7 +233,9 @@ class _InvoicePreviewState extends State<InvoicePreview> {
             const Icon(Icons.check_circle_outline, size: 18, color: Brand.gold300),
             const SizedBox(width: 8),
             Text(
-              'معاينة الفاتورة — ${invoiceLabel(widget.sale.number)}',
+              _isDraft
+                  ? 'معاينة قبل الحفظ — ${invoiceLabel(widget.sale.number)}'
+                  : 'معاينة الفاتورة — ${invoiceLabel(widget.sale.number)}',
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
             ),
           ],
@@ -228,7 +275,50 @@ class _InvoicePreviewState extends State<InvoicePreview> {
             border: Border(top: BorderSide(color: cardBorder(context))),
           ),
           padding: const EdgeInsets.all(10),
-          child: Row(
+          child: _isDraft
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        'راجع بيانات الفاتورة. البيع مش هيتسجل غير لما تدوس طباعة أو حفظ بدون طباعة.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: OutlinedButton(
+                            onPressed: _busy ? null : () => Navigator.of(context).pop(),
+                            child: const FittedBox(fit: BoxFit.scaleDown, child: Text('رجوع للتعديل')),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 3,
+                          child: OutlinedButton(
+                            onPressed: _busy ? null : _commitOnly,
+                            child: const FittedBox(fit: BoxFit.scaleDown, child: Text('حفظ بدون طباعة')),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 3,
+                          child: FilledButton.icon(
+                            onPressed: _busy ? null : _commitAndPrint,
+                            icon: const Icon(Icons.print, size: 18),
+                            label: const FittedBox(fit: BoxFit.scaleDown, child: Text('طباعة')),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                )
+              : Row(
             children: [
               Expanded(
                 flex: 2,

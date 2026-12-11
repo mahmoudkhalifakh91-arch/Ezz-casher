@@ -63,10 +63,43 @@ class _SalesScreenState extends State<SalesScreen> {
     _focus.requestFocus();
   }
 
-  Future<void> _checkout(double discount, int? customerId, String name, String phone, double? paid) async {
-    final Sale sale;
+  /// تسجيل البيع فعلاً. بيرجّع الفاتورة أو null لو فشل.
+  Sale? _commit(double discount, int? customerId, String name, String phone, double? paid) {
     try {
-      sale = widget.store.checkout(
+      final sale = widget.store.checkout(
+        discount: discount,
+        customerId: customerId,
+        customerName: name,
+        customerPhone: phone,
+        paid: paid,
+      );
+      toast(context, 'اكتملت عملية البيع');
+      return sale;
+    } catch (e) {
+      toast(context, '$e', error: true);
+      return null;
+    }
+  }
+
+  /// طباعة: يسجّل البيع ويفتح الطباعة.
+  Future<void> _checkout(double discount, int? customerId, String name, String phone, double? paid) async {
+    final sale = _commit(discount, customerId, name, phone, paid);
+    if (sale == null || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => InvoicePreview(store: widget.store, sale: sale, autoPrint: true)),
+    );
+  }
+
+  /// حفظ بدون طباعة.
+  void _saveOnly(double discount, int? customerId, String name, String phone, double? paid) {
+    _commit(discount, customerId, name, phone, paid);
+  }
+
+  /// معاينة قبل الحفظ: مفيش بيع بيتسجّل غير من زراري الطباعة / الحفظ جوه المعاينة.
+  Future<void> _preview(double discount, int? customerId, String name, String phone, double? paid) async {
+    final Sale draft;
+    try {
+      draft = widget.store.previewCheckout(
         discount: discount,
         customerId: customerId,
         customerName: name,
@@ -77,8 +110,15 @@ class _SalesScreenState extends State<SalesScreen> {
       toast(context, '$e', error: true);
       return;
     }
-    toast(context, 'اكتملت عملية البيع');
-    await showInvoice(context, widget.store, sale);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => InvoicePreview(
+          store: widget.store,
+          sale: draft,
+          onCommit: () async => _commit(discount, customerId, name, phone, paid),
+        ),
+      ),
+    );
   }
 
   Widget _pill(String label, bool selected, VoidCallback onTap) {
@@ -389,7 +429,7 @@ class _SalesScreenState extends State<SalesScreen> {
                             flex: 5,
                             child: Padding(
                               padding: const EdgeInsets.all(8),
-                              child: CartPanel(store: store, onCheckout: _checkout),
+                              child: CartPanel(store: store, onCheckout: _checkout, onSaveOnly: _saveOnly, onPreview: _preview),
                             ),
                           ),
                         ],
@@ -406,7 +446,7 @@ class _SalesScreenState extends State<SalesScreen> {
                 flex: 5,
                 child: Padding(
                   padding: const EdgeInsets.all(8),
-                  child: CartPanel(store: store, onCheckout: _checkout),
+                  child: CartPanel(store: store, onCheckout: _checkout, onSaveOnly: _saveOnly, onPreview: _preview),
                 ),
               ),
             ],
@@ -445,6 +485,11 @@ class _SalesScreenState extends State<SalesScreen> {
                               Navigator.pop(sheet);
                               _checkout(d, c, n, p, pd);
                             },
+                            onSaveOnly: (d, c, n, p, pd) {
+                              Navigator.pop(sheet);
+                              _saveOnly(d, c, n, p, pd);
+                            },
+                            onPreview: _preview,
                           ),
                         ),
                       ),
@@ -486,9 +531,23 @@ class _QtyBtn extends StatelessWidget {
 }
 
 class CartPanel extends StatefulWidget {
-  const CartPanel({super.key, required this.store, required this.onCheckout});
+  const CartPanel({
+    super.key,
+    required this.store,
+    required this.onCheckout,
+    required this.onSaveOnly,
+    required this.onPreview,
+  });
   final PosStore store;
+
+  /// طباعة: تسجيل البيع وفتح الطباعة.
   final void Function(double discount, int? customerId, String name, String phone, double? paid) onCheckout;
+
+  /// حفظ بدون طباعة.
+  final void Function(double discount, int? customerId, String name, String phone, double? paid) onSaveOnly;
+
+  /// معاينة قبل التسجيل.
+  final void Function(double discount, int? customerId, String name, String phone, double? paid) onPreview;
   @override
   State<CartPanel> createState() => _CartPanelState();
 }
@@ -498,6 +557,7 @@ class _CartPanelState extends State<CartPanel> {
   final _paid = TextEditingController();
   final _name = TextEditingController();
   final _phone = TextEditingController();
+  bool _hadItems = false;
 
   @override
   void dispose() {
@@ -656,6 +716,18 @@ class _CartPanelState extends State<CartPanel> {
     final border = cardBorder(context);
     final dark = isDark(context);
 
+    // السلة اتفضّت (بيع اتسجّل بعد المعاينة): نفضّي خانات الخصم والمدفوع والعميل.
+    if (_hadItems && store.cart.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _discount.clear();
+        _paid.clear();
+        _name.clear();
+        _phone.clear();
+      });
+    }
+    _hadItems = store.cart.isNotEmpty;
+
     Widget shell(Widget body) => Card(
           margin: EdgeInsets.zero,
           clipBehavior: Clip.antiAlias,
@@ -801,31 +873,78 @@ class _CartPanelState extends State<CartPanel> {
               color: Colors.green.shade700,
             ),
           const SizedBox(height: 12),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-            icon: const Icon(Icons.check_circle, color: Brand.gold300),
-            onPressed: valid
-                ? () {
-                    final d = discount;
-                    final n = _name.text.trim(), ph = _phone.text.trim();
-                    final paidV = parseNum(_paid.text);
-                    // دفع أقل من الإجمالي = بيع بالأجل، ولازم نعرف العميل علشان الدين
-                    if (paidV != null && paidV < net - 0.004 && n.isEmpty && ph.isEmpty) {
-                      toast(context, 'ادخل اسم العميل أو رقم هاتفه للبيع بالأجل', error: true);
-                      return;
-                    }
-                    _discount.clear();
-                    _paid.clear();
-                    _name.clear();
-                    _phone.clear();
-                    widget.onCheckout(d, null, n, ph, paidV);
-                  }
-                : null,
-            label: const Text(
-              'إتمام البيع',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-            ),
-          ),
+          Builder(builder: (context) {
+            // بيجهّز بيانات الفاتورة، أو بيرجّع null (مع رسالة) لو فيه حاجة ناقصة
+            ({double d, String n, String ph, double? paidV})? args() {
+              final n = _name.text.trim(), ph = _phone.text.trim();
+              final paidV = parseNum(_paid.text);
+              // دفع أقل من الإجمالي = بيع بالأجل، ولازم نعرف العميل علشان الدين
+              if (paidV != null && paidV < net - 0.004 && n.isEmpty && ph.isEmpty) {
+                toast(context, 'ادخل اسم العميل أو رقم هاتفه للبيع بالأجل', error: true);
+                return null;
+              }
+              return (d: discount ?? 0.0, n: n, ph: ph, paidV: paidV);
+            }
+
+            void clear() {
+              _discount.clear();
+              _paid.clear();
+              _name.clear();
+              _phone.clear();
+            }
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                  icon: const Icon(Icons.visibility_outlined, color: Brand.gold300),
+                  onPressed: valid
+                      ? () {
+                          final a = args();
+                          if (a != null) widget.onPreview(a.d, null, a.n, a.ph, a.paidV);
+                        }
+                      : null,
+                  label: const Text('معاينة الفاتورة', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                        icon: const Icon(Icons.print, size: 18),
+                        onPressed: valid
+                            ? () {
+                                final a = args();
+                                if (a == null) return;
+                                clear();
+                                widget.onCheckout(a.d, null, a.n, a.ph, a.paidV);
+                              }
+                            : null,
+                        label: const FittedBox(fit: BoxFit.scaleDown, child: Text('طباعة')),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                        onPressed: valid
+                            ? () {
+                                final a = args();
+                                if (a == null) return;
+                                clear();
+                                widget.onSaveOnly(a.d, null, a.n, a.ph, a.paidV);
+                              }
+                            : null,
+                        child: const FittedBox(fit: BoxFit.scaleDown, child: Text('حفظ بدون طباعة')),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          }),
         ],
       ),
     );
