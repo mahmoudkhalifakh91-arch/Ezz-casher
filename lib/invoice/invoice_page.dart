@@ -42,20 +42,20 @@ class InvoicePage extends StatelessWidget {
 
   static const _ink = Colors.black;
 
-  Widget _line(String text, {double size = 13, bool bold = true}) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2.5),
+  Widget _line(String text, {double size = 11.5, bool bold = true}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 0.5),
         child: Text(
           text,
           style: TextStyle(fontSize: size, fontWeight: bold ? FontWeight.w700 : FontWeight.w500),
         ),
       );
 
-  Widget _cell(String text, {TextAlign align = TextAlign.center, bool bold = false, double size = 11.5}) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 5),
+  Widget _cell(String text, {TextAlign align = TextAlign.center, bool bold = false, double size = 10.5}) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
         child: Text(
           text,
           textAlign: align,
-          style: TextStyle(fontSize: size, fontWeight: bold ? FontWeight.w700 : FontWeight.w600, height: 1.35),
+          style: TextStyle(fontSize: size, fontWeight: bold ? FontWeight.w700 : FontWeight.w600, height: 1.2),
         ),
       );
 
@@ -69,19 +69,19 @@ class InvoicePage extends StatelessWidget {
       if (it.note.isNotEmpty) it.note,
     ];
     return TableRow(children: [
-      _cell('${i + 1}', size: 11),
+      _cell('${i + 1}', size: 10),
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2.5),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Text(
               '${it.name}$bagInfo',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, height: 1.35),
+              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, height: 1.2),
             ),
             for (final e in extras)
-              Text(e, textAlign: TextAlign.center, style: const TextStyle(fontSize: 9.5, height: 1.3)),
+              Text(e, textAlign: TextAlign.center, style: const TextStyle(fontSize: 8.5, height: 1.2)),
           ],
         ),
       ),
@@ -115,9 +115,9 @@ class InvoicePage extends StatelessWidget {
         child: Container(
           width: invoiceWidth,
           color: Colors.white,
-          padding: const EdgeInsets.fromLTRB(12, 16, 12, 16),
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
           child: DefaultTextStyle(
-            style: const TextStyle(fontFamily: 'Cairo', fontSize: 12, color: _ink, height: 1.5),
+            style: const TextStyle(fontFamily: 'Cairo', fontSize: 11, color: _ink, height: 1.3),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -125,45 +125,44 @@ class InvoicePage extends StatelessWidget {
                 const Text(
                   invoiceCompanyLine,
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, height: 1.4),
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, height: 1.3),
                 ),
-                const SizedBox(height: 2),
                 Text(
                   settings.storeName,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, height: 1.4),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, height: 1.3),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 4),
                 const _Dashed(),
-                const SizedBox(height: 10),
+                const SizedBox(height: 4),
                 const Text(
                   'فاتورة بيع',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 3),
                 _line('رقم الفاتورة: ${invoiceLabel(sale.number)}'),
                 _line('التاريخ: ${arDateTime(sale.date)}'),
                 _line('العميل: $customer'),
-                if (customerPhone.isNotEmpty) _line('هاتف العميل: $customerPhone', size: 12),
-                if (sale.cashier.isNotEmpty) _line('الكاشير: ${sale.cashier}', size: 12),
-                const SizedBox(height: 8),
+                if (customerPhone.isNotEmpty) _line('هاتف العميل: $customerPhone', size: 11),
+                if (sale.cashier.isNotEmpty) _line('الكاشير: ${sale.cashier}', size: 11),
+                const SizedBox(height: 4),
                 // جدول الأصناف بحدود سودا
                 Table(
                   border: TableBorder.all(color: _ink, width: 1),
                   columnWidths: const {
-                    0: FixedColumnWidth(24),
+                    0: FixedColumnWidth(20),
                     1: FlexColumnWidth(),
-                    2: FixedColumnWidth(40),
-                    3: FixedColumnWidth(52),
-                    4: FixedColumnWidth(62),
+                    2: FixedColumnWidth(36),
+                    3: FixedColumnWidth(44),
+                    4: FixedColumnWidth(52),
                   },
                   defaultVerticalAlignment: TableCellVerticalAlignment.middle,
                   children: [
                     TableRow(children: [
-                      _cell('#', bold: true, size: 11),
+                      _cell('#', bold: true, size: 10),
                       _cell('المنتج', bold: true),
-                      _cell('الكمية', bold: true, size: 10.5),
+                      _cell('الكمية', bold: true, size: 9.5),
                       _cell('السعر', bold: true),
                       _cell('الإجمالي', bold: true),
                     ]),
@@ -178,14 +177,14 @@ class InvoicePage extends StatelessWidget {
                     ]),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 4),
                 _line('عدد الأصناف: ${sale.items.length}'),
                 _line('طريقة الدفع: $_payMethod'),
-                if (sale.note.isNotEmpty) _line('ملاحظة: ${sale.note}', size: 12),
-                const SizedBox(height: 10),
+                if (sale.note.isNotEmpty) _line('ملاحظة: ${sale.note}', size: 11),
+                const SizedBox(height: 5),
                 // ملخص الإجماليات
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
                     border: Border.all(color: _ink, width: 0.8),
                     borderRadius: BorderRadius.circular(6),
@@ -203,11 +202,11 @@ class InvoicePage extends StatelessWidget {
                   ),
                 ),
                 if (footer.isNotEmpty) ...[
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 6),
                   Text(
                     footer,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, height: 1.7),
+                    style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, height: 1.4),
                   ),
                 ],
               ],
