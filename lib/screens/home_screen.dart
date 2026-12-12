@@ -95,7 +95,13 @@ class _HomeScreenState extends State<HomeScreen> {
       _Tab('expenses', 'المصروفات', Icons.receipt, () => ExpensesScreen(store: store)),
       _Tab('shift', 'قفل الوردية', Icons.lock_clock, () => ShiftScreen(store: store)),
       if (manager) _Tab('log', 'سجل النشاط', Icons.history, () => LogScreen(store: store)),
-      if (manager) _Tab('users', 'المستخدمين', Icons.person, () => ServerUsersScreen(store: store)),
+      // المدير: إدارة المستخدمين. أي مستخدم تاني: صفحة حسابه (تغيير كلمة المرور بتاعته بس).
+      _Tab(
+        'users',
+        manager ? 'المستخدمين' : 'حسابي',
+        Icons.person,
+        () => manager ? ServerUsersScreen(store: store) : MyAccountScreen(store: store),
+      ),
       if (manager) _Tab('settings', 'الإعدادات', Icons.settings, () => SettingsScreen(store: store)),
     ];
     final current = tabs.firstWhere((t) => t.id == _tab, orElse: () => tabs.first);

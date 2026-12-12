@@ -721,6 +721,76 @@ class _ServerUsersScreenState extends State<ServerUsersScreen> {
   }
 }
 
+/// صفحة حساب المستخدم (لغير المدير): بياناته وتغيير كلمة المرور بتاعته بس.
+class MyAccountScreen extends StatelessWidget {
+  const MyAccountScreen({super.key, required this.store});
+  final PosStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final user = store.user;
+    final name = user?.username ?? '';
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        const SectionTitle('حسابي'),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 26,
+                      backgroundColor: Brand.navy500,
+                      child: Text(
+                        name.isEmpty ? '?' : String.fromCharCode(name.runes.first).toUpperCase(),
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 20, color: Colors.white),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(name, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                          Text(
+                            user?.isManager ?? false ? roleManager : roleEmployee,
+                            style: TextStyle(color: Theme.of(context).hintColor),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                if (store.auth == null)
+                  Text(
+                    'تغيير كلمة المرور مش متاح دلوقتي (خدمة تسجيل الدخول غير متاحة).',
+                    style: TextStyle(color: Theme.of(context).hintColor),
+                  )
+                else
+                  FilledButton.icon(
+                    onPressed: () => changeMyPasswordDialog(context, store),
+                    icon: const Icon(Icons.key),
+                    label: const Text('تغيير كلمة المرور'),
+                  ),
+                const SizedBox(height: 10),
+                Text(
+                  'تقدر تغيّر كلمة المرور بتاعتك بس. لو نسيتها كلّم المدير.',
+                  style: TextStyle(fontSize: 12.5, color: Theme.of(context).hintColor),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// تغيير كلمة مرور المستخدم الحالي (بتطلب كلمة المرور الحالية).
 Future<void> changeMyPasswordDialog(BuildContext context, PosStore store) async {
   final auth = store.auth;
