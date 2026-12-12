@@ -118,4 +118,34 @@ void main() {
     expect(back.expenses.length, 1);
     expect(back.customerDebt(s.customerId!), 110);
   });
+
+  test('عميل جديد بمديونية سابقة: الدين يظهر والسداد ينزّله', () {
+    final d = PosData.sample();
+    d.saveCustomer(const Customer(id: 900, name: 'عميل قديم', page: '12', openingBalance: 500));
+    expect(d.customerDebt(900), 500);
+    d.addPayment(900, 200);
+    expect(d.customerDebt(900), 300);
+    expect(d.customers.firstWhere((c) => c.id == 900).page, '12');
+  });
+
+  test('تعديل عميل: الرصيد السابق مبيتغيّرش إلا لو setOpening', () {
+    final d = PosData.sample();
+    d.saveCustomer(const Customer(id: 902, name: 'س', openingBalance: 100));
+    d.saveCustomer(const Customer(id: 902, name: 'س', openingBalance: 999));
+    expect(d.customerDebt(902), 100);
+    d.saveCustomer(const Customer(id: 902, name: 'س', openingBalance: 250), setOpening: true);
+    expect(d.customerDebt(902), 250);
+  });
+
+  test('الحد الأقصى للدين: البيع بالأجل اللي يعدّيه يترفض', () {
+    final d = PosData.sample();
+    d.saveCustomer(const Customer(id: 901, name: 'محدود', creditLimit: 300, openingBalance: 100));
+    // فاتورة 240 كلها آجل: الدين يبقى 340 وده أكبر من 300
+    expect(() => d.completeSale([unitLine(d, 1, 3)], customerId: 901, paid: 0), throwsA(isA<PosException>()));
+    expect(() => d.previewSale([unitLine(d, 1, 3)], customerId: 901, paid: 0), throwsA(isA<PosException>()));
+    expect(d.sales, isEmpty); // الرفض ما سجّلش حاجة
+    final s = d.completeSale([unitLine(d, 1, 2)], customerId: 901, paid: 0); // 160: الدين 260 مسموح
+    expect(s.due, 160);
+    expect(d.customerDebt(901), 260);
+  });
 }

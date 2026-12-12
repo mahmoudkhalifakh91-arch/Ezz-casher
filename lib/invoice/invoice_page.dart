@@ -10,9 +10,6 @@ import '../core/device_ids.dart';
 /// وملخص الإجماليات (الخصم / ديون سابقة / المدفوع / المتبقي على العميل).
 const double invoiceWidth = 302;
 
-/// السطر اللي بيظهر فوق اسم المحل في الفاتورة.
-const String invoiceCompanyLine = 'شركة الشرقية - ايسترن كومباني';
-
 /// رقم بالأرقام العربية وفواصل الآلاف (٣,٤٣٠) من غير عملة، زي الفاتورة الورقية.
 String _a(double v) {
   final whole = v == v.roundToDouble();
@@ -122,11 +119,12 @@ class InvoicePage extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                  invoiceCompanyLine,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, height: 1.3),
-                ),
+                if (settings.companyLine.trim().isNotEmpty)
+                  Text(
+                    settings.companyLine.trim(),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, height: 1.3),
+                  ),
                 Text(
                   settings.storeName,
                   textAlign: TextAlign.center,

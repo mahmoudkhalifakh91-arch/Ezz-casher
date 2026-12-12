@@ -705,6 +705,32 @@ class _StatementPreviewState extends State<StatementPreview> {
   late List<GlobalKey> _keys = [for (final _ in _pages) GlobalKey()];
   bool _busy = false;
 
+  Future<Uint8List>? _pdfFuture;
+
+  /// الـ PDF بيتجهّز من أول ما المعاينة تظهر ويتخزّن، فالطباعة والواتساب بيبقوا فوريين.
+  /// أي تغيير في المقاس أو الفترة بيلغيه ويجهّزه من جديد.
+  Future<Uint8List> _pdfBytes() {
+    final f = _pdfFuture ??= _buildPdf();
+    return f.catchError((Object e) {
+      _pdfFuture = null; // لو فشل نحاول من جديد في المرة الجاية
+      throw e;
+    });
+  }
+
+  void _prewarm() {
+    _pdfFuture = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _pdfBytes().then((_) {}, onError: (_) {});
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _prewarm();
+  }
+
   List<StatementPage> _build() => StatementPage.paginate(
         settings: widget.store.data.settings,
         logo: _logo,
@@ -719,10 +745,13 @@ class _StatementPreviewState extends State<StatementPreview> {
         to: _to,
       );
 
-  void _refresh() => setState(() {
-        _pages = _build();
-        _keys = [for (final _ in _pages) GlobalKey()];
-      });
+  void _refresh() {
+    setState(() {
+      _pages = _build();
+      _keys = [for (final _ in _pages) GlobalKey()];
+    });
+    _prewarm();
+  }
 
   Future<void> _pickDate({required bool from}) async {
     final now = DateTime.now();
@@ -774,10 +803,17 @@ class _StatementPreviewState extends State<StatementPreview> {
     for (final k in _keys) {
       final boundary = k.currentContext!.findRenderObject()! as RenderRepaintBoundary;
       final logical = boundary.size;
-      final image = await boundary.toImage(pixelRatio: _a4 ? 2 : 3);
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      // 80mm على طابعة 203dpi يكفيه 2.1، وبنبعت البكسلات الخام بدل PNG علشان نوفّر الضغط وفك الضغط.
+      final image = await boundary.toImage(pixelRatio: _a4 ? 2 : 2.1);
+      final pw.ImageProvider picture;
+      if (_a4) {
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        picture = pw.MemoryImage(data!.buffer.asUint8List());
+      } else {
+        final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        picture = pw.RawImage(bytes: data!.buffer.asUint8List(), width: image.width, height: image.height);
+      }
       image.dispose();
-      final picture = pw.MemoryImage(data!.buffer.asUint8List());
       if (_a4) {
         // بنوسّع الصفحة لو الصفحة أطول من A4 (حركات فيها تفاصيل طويلة)، والعرض ثابت 210mm
         final w = PdfPageFormat.a4.width;
@@ -809,7 +845,7 @@ class _StatementPreviewState extends State<StatementPreview> {
   Future<void> _run(Future<void> Function(Uint8List bytes) action) async {
     setState(() => _busy = true);
     try {
-      await action(await _buildPdf());
+      await action(await _pdfBytes());
     } catch (e) {
       if (mounted) toast(context, 'خطأ في توليد الكشف: $e', error: true);
     } finally {

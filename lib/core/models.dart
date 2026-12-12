@@ -546,15 +546,38 @@ class Customer {
   final int id;
   final String name, phone;
 
-  /// رصيد مرحّل من فواتير اتأرشفت (بيتحسب تلقائي وقت الأرشفة، مش بيتعدّل يدوي).
+  /// رقم صفحة العميل في الدفتر الورقي (اختياري).
+  final String page;
+
+  /// أقصى دين مسموح للعميل (0 = من غير حد). البيع بالأجل اللي يعدّيه بيترفض.
+  final double creditLimit;
+
+  /// رصيد سابق على العميل (مديونية قبل استخدام البرنامج، أو مرحّل من فواتير اتأرشفت).
   final double openingBalance;
-  const Customer({required this.id, required this.name, this.phone = '', this.openingBalance = 0});
-  Customer withOpening(double v) => Customer(id: id, name: name, phone: phone, openingBalance: v);
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'phone': phone, 'openingBalance': openingBalance};
+  const Customer({
+    required this.id,
+    required this.name,
+    this.phone = '',
+    this.page = '',
+    this.creditLimit = 0,
+    this.openingBalance = 0,
+  });
+  Customer withOpening(double v) =>
+      Customer(id: id, name: name, phone: phone, page: page, creditLimit: creditLimit, openingBalance: v);
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'phone': phone,
+        'page': page,
+        'creditLimit': creditLimit,
+        'openingBalance': openingBalance,
+      };
   factory Customer.fromJson(Map<String, dynamic> j) => Customer(
         id: _i(j['id']),
         name: j['name'] as String,
         phone: j['phone'] as String? ?? '',
+        page: j['page'] as String? ?? '',
+        creditLimit: _d(j['creditLimit']),
         openingBalance: _d(j['openingBalance']),
       );
 }
@@ -593,6 +616,9 @@ class AppSettings {
   /// عنوان المحل ورقم التواصل (بيظهروا في آخر الفاتورة والكشف لو مكتوبين).
   String storeAddress, storePhone;
 
+  /// سطر اختياري بيظهر فوق اسم المحل في الفاتورة (اسم الشركة الأم مثلاً).
+  String companyLine;
+
   /// تنبيهات المخزون: تشغيل/إيقاف، وساعة التنبيه اليومي للحد الأدنى (0-23).
   bool alertsOn;
   int alertHour;
@@ -605,6 +631,7 @@ class AppSettings {
     this.thanksText = 'شكراً لتعاملكم معنا',
     this.storeAddress = '',
     this.storePhone = '',
+    this.companyLine = 'شركة الشرقية - ايسترن كومباني',
     this.storeLogo = '',
     this.alertsOn = true,
     this.alertHour = 8,
@@ -616,6 +643,7 @@ class AppSettings {
         'thanksText': thanksText,
         'storeAddress': storeAddress,
         'storePhone': storePhone,
+        'companyLine': companyLine,
         'storeLogo': storeLogo,
         'alertsOn': alertsOn,
         'alertHour': alertHour,
@@ -627,6 +655,7 @@ class AppSettings {
         thanksText: j['thanksText'] as String? ?? 'شكراً لتعاملكم معنا',
         storeAddress: j['storeAddress'] as String? ?? '',
         storePhone: j['storePhone'] as String? ?? '',
+        companyLine: j['companyLine'] as String? ?? 'شركة الشرقية - ايسترن كومباني',
         storeLogo: j['storeLogo'] as String? ?? '',
         alertsOn: j['alertsOn'] as bool? ?? true,
         alertHour: ((j['alertHour'] as num?)?.toInt() ?? 8).clamp(0, 23),

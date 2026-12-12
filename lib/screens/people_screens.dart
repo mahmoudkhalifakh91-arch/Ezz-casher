@@ -18,12 +18,23 @@ class CustomersScreen extends StatefulWidget {
 class _CustomersScreenState extends State<CustomersScreen> {
   final _name = TextEditingController();
   final _phone = TextEditingController();
+  final _page = TextEditingController();
+  final _limit = TextEditingController();
+  final _opening = TextEditingController();
+  final _search = TextEditingController();
   Customer? _editing;
+
+  /// بدون بحث بنعرض آخر عملاء بس (علشان الشاشة تفضل خفيفة لو العملاء كتير).
+  static const _recent = 30;
 
   @override
   void dispose() {
     _name.dispose();
     _phone.dispose();
+    _page.dispose();
+    _limit.dispose();
+    _opening.dispose();
+    _search.dispose();
     super.dispose();
   }
 
@@ -31,18 +42,44 @@ class _CustomersScreenState extends State<CustomersScreen> {
         _editing = null;
         _name.clear();
         _phone.clear();
+        _page.clear();
+        _limit.clear();
+        _opening.clear();
       });
 
+  void _edit(Customer c) => setState(() {
+        _editing = c;
+        _name.text = c.name;
+        _phone.text = c.phone;
+        _page.text = c.page;
+        _limit.text = c.creditLimit > 0 ? num2(c.creditLimit) : '';
+        _opening.text = c.openingBalance > 0 ? num2(c.openingBalance) : '';
+      });
+
+  double _amount(TextEditingController c) {
+    if (c.text.trim().isEmpty) return 0;
+    final v = parseNum(c.text);
+    if (v == null) throw PosException('اكتب رقم صحيح');
+    return v;
+  }
+
   void _save() {
+    final manager = widget.store.user?.isManager ?? false;
+    final old = _editing;
     final ok = guard(
       context,
       () => widget.store.mutate(
         (d) => d.saveCustomer(
           Customer(
-            id: _editing?.id ?? d.newId(),
+            id: old?.id ?? d.newId(),
             name: _name.text.trim(),
             phone: _phone.text.trim(),
+            page: _page.text.trim(),
+            // الحد الأقصى والمديونية السابقة للمدير بس
+            creditLimit: manager ? _amount(_limit) : (old?.creditLimit ?? 0),
+            openingBalance: manager ? _amount(_opening) : (old?.openingBalance ?? 0),
           ),
+          setOpening: manager,
         ),
       ),
       'تم حفظ العميل',
@@ -54,68 +91,242 @@ class _CustomersScreenState extends State<CustomersScreen> {
   Widget build(BuildContext context) {
     final d = widget.store.data;
     final manager = widget.store.user?.isManager ?? false;
+    final q = _search.text.trim().toLowerCase();
+    final searching = q.length >= 2;
+    final all = d.customers;
+    final shown = searching
+        ? all
+            .where((c) => c.name.toLowerCase().contains(q) || c.phone.contains(q) || c.page.toLowerCase().contains(q))
+            .take(100)
+            .toList()
+        : all.take(_recent).toList();
+
+    Widget formField(Widget f, double w) => SizedBox(width: w, child: f);
+
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        const SectionTitle('إضافة / تعديل عميل'),
-        field(_name, 'اسم العميل'),
-        field(_phone, 'رقم الهاتف', onSubmitted: (_) => _save()),
-        Wrap(
-          spacing: 8,
-          children: [
-            FilledButton(onPressed: _save, child: const Text('حفظ')),
-            if (_editing != null) OutlinedButton(onPressed: _reset, child: const Text('إلغاء')),
-          ],
-        ),
-        SectionTitle('قائمة العملاء (إجمالي الديون ${egp(d.totalCustomerDebts)})'),
-        if (d.customers.isEmpty) const EmptyState('لا يوجد عملاء بعد'),
-        for (final c in d.customers)
-          Card(
-            child: ListTile(
-              onTap: () => openCustomerStatement(context, widget.store, c),
-              title: Text(c.name),
-              subtitle: Text(
-                '${c.phone}  •  إجمالي المشتريات: ${egp(d.customerTotal(c.id))}'
-                '${d.customerDebt(c.id) > 0 ? '\nمديونية: ${egp(d.customerDebt(c.id))}' : ''}',
-                style: TextStyle(color: d.customerDebt(c.id) > 0 ? Colors.red.shade700 : null),
-              ),
-              isThreeLine: d.customerDebt(c.id) > 0,
-              trailing: manager
-                  ? Row(
-                      mainAxisSize: MainAxisSize.min,
+        SectionTitle(_editing == null ? 'إضافة عميل' : 'تعديل عميل: ${_editing!.name}'),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                const gap = 12.0;
+                final cols = box.maxWidth >= 760 ? 3 : (box.maxWidth >= 480 ? 2 : 1);
+                final w = (box.maxWidth - gap * (cols - 1)) / cols;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: gap,
                       children: [
-                        IconButton(
-                          tooltip: 'كشف حساب',
-                          icon: const Icon(Icons.receipt_long),
-                          onPressed: () => openCustomerStatement(context, widget.store, c),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.edit, color: Colors.orange),
-                          onPressed: () => setState(() {
-                            _editing = c;
-                            _name.text = c.name;
-                            _phone.text = c.phone;
-                          }),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete, color: Colors.red),
-                          onPressed: () async {
-                            if (await confirm(
-                              context,
-                              'حذف العميل "${c.name}"؟',
-                            )) {
-                              if (!context.mounted) return;
-                              final ok = guard(context, () => widget.store.mutate((d) => d.deleteCustomer(c.id)), 'تم حذف العميل');
-                              if (ok && mounted && _editing?.id == c.id) _reset();
-                            }
-                          },
-                        ),
+                        formField(field(_name, 'اسم العميل'), w),
+                        formField(field(_phone, 'رقم الهاتف'), w),
+                        formField(field(_page, 'رقم الصفحة (في الدفتر)'), w),
+                        if (manager) ...[
+                          formField(
+                            field(_opening, 'مديونية سابقة على العميل', number: true, hint: 'لو عليه فلوس قبل البرنامج'),
+                            w,
+                          ),
+                          formField(
+                            field(_limit, 'الحد الأقصى للدين', number: true, hint: 'فاضي = من غير حد'),
+                            w,
+                          ),
+                        ],
                       ],
-                    )
-                  : null,
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: _save,
+                          icon: Icon(_editing == null ? Icons.person_add_alt_1 : Icons.save),
+                          label: Text(_editing == null ? 'إضافة العميل' : 'حفظ التعديل'),
+                        ),
+                        if (_editing != null) OutlinedButton(onPressed: _reset, child: const Text('إلغاء')),
+                      ],
+                    ),
+                  ],
+                );
+              },
             ),
           ),
+        ),
+        SectionTitle('العملاء (${all.length})  •  إجمالي الديون ${egp(d.totalCustomerDebts)}'),
+        TextField(
+          controller: _search,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            labelText: 'بحث عن عميل',
+            hintText: 'اكتب حرفين أو أكتر من الاسم أو الهاتف أو رقم الصفحة',
+            prefixIcon: Icon(Icons.search),
+          ),
+        ),
+        const SizedBox(height: 6),
+        if (all.isEmpty) const EmptyState('لا يوجد عملاء بعد'),
+        if (all.isNotEmpty && !searching && all.length > _recent)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              'بنعرض آخر $_recent عميل. اكتب حرفين أو أكتر في البحث للوصول لباقي العملاء.',
+              style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+            ),
+          ),
+        if (searching && shown.isEmpty) const EmptyState('مفيش عميل بالاسم ده'),
+        for (final c in shown)
+          _CustomerRow(
+            key: ValueKey(c.id),
+            store: widget.store,
+            customer: c,
+            manager: manager,
+            onEdit: () => _edit(c),
+            onDeleted: () {
+              if (mounted && _editing?.id == c.id) _reset();
+            },
+          ),
       ],
+    );
+  }
+}
+
+/// صف عميل: بياناته والمديونية وسداد مباشر من غير ما تفتح شاشة تانية.
+class _CustomerRow extends StatefulWidget {
+  const _CustomerRow({
+    super.key,
+    required this.store,
+    required this.customer,
+    required this.manager,
+    required this.onEdit,
+    required this.onDeleted,
+  });
+  final PosStore store;
+  final Customer customer;
+  final bool manager;
+  final VoidCallback onEdit, onDeleted;
+  @override
+  State<_CustomerRow> createState() => _CustomerRowState();
+}
+
+class _CustomerRowState extends State<_CustomerRow> {
+  final _pay = TextEditingController();
+
+  @override
+  void dispose() {
+    _pay.dispose();
+    super.dispose();
+  }
+
+  void _collect() {
+    final v = parseNum(_pay.text);
+    if (v == null) {
+      toast(context, 'ادخل مبلغ السداد', error: true);
+      return;
+    }
+    final ok = guard(
+      context,
+      () => widget.store.mutate(
+        (d) => d.addPayment(widget.customer.id, v, cashier: widget.store.user?.username ?? ''),
+      ),
+      'تم تسجيل السداد',
+    );
+    if (ok) _pay.clear();
+  }
+
+  Widget _kv(String k, String v, {Color? color}) => Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: '$k: ', style: TextStyle(color: Theme.of(context).hintColor, fontSize: 12.5)),
+            TextSpan(text: v, style: TextStyle(fontWeight: FontWeight.w700, color: color, fontSize: 13.5)),
+          ],
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.customer;
+    final d = widget.store.data;
+    final debt = d.customerDebt(c.id);
+    final owes = debt > 0.004;
+    final subtitle = [
+      if (c.phone.isNotEmpty) c.phone,
+      if (c.page.isNotEmpty) 'صفحة ${c.page}',
+    ].join('  •  ');
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(c.name, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+            if (subtitle.isNotEmpty)
+              Text(subtitle, style: TextStyle(fontSize: 12.5, color: Theme.of(context).hintColor)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 18,
+              runSpacing: 4,
+              children: [
+                _kv('على العميل', owes ? egp(debt) : 'لا يوجد', color: owes ? Colors.red.shade700 : Colors.green.shade700),
+                if (c.creditLimit > 0) _kv('الحد الأقصى', egp(c.creditLimit)),
+                _kv('إجمالي المشتريات', egp(d.customerTotal(c.id))),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (owes) ...[
+                  SizedBox(
+                    width: 150,
+                    child: TextField(
+                      controller: _pay,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      onSubmitted: (_) => _collect(),
+                      decoration: const InputDecoration(labelText: 'مبلغ السداد', isDense: true),
+                    ),
+                  ),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+                    onPressed: _collect,
+                    icon: const Icon(Icons.payments_outlined, size: 18),
+                    label: const Text('سداد'),
+                  ),
+                  TextButton(
+                    onPressed: () => _pay.text = num2(debt),
+                    child: const Text('المبلغ كله'),
+                  ),
+                ],
+                OutlinedButton.icon(
+                  onPressed: () => openCustomerStatement(context, widget.store, c),
+                  icon: const Icon(Icons.receipt_long, size: 18),
+                  label: const Text('كشف حساب'),
+                ),
+                if (widget.manager) ...[
+                  IconButton(
+                    tooltip: 'تعديل',
+                    icon: const Icon(Icons.edit, color: Colors.orange),
+                    onPressed: widget.onEdit,
+                  ),
+                  IconButton(
+                    tooltip: 'حذف',
+                    icon: const Icon(Icons.delete, color: Colors.red),
+                    onPressed: () async {
+                      if (await confirm(context, 'حذف العميل "${c.name}"؟')) {
+                        if (!context.mounted) return;
+                        final ok = guard(context, () => widget.store.mutate((d) => d.deleteCustomer(c.id)), 'تم حذف العميل');
+                        if (ok) widget.onDeleted();
+                      }
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

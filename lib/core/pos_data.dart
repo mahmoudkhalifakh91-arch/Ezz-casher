@@ -349,6 +349,12 @@ class PosData {
       throw PosException('ادخل اسم العميل أو رقم هاتفه للبيع بالأجل');
     }
     if (paid != null && (!paid.isFinite || paid < 0)) throw PosException('المبلغ المدفوع غير صحيح');
+    if (isCredit) {
+      var match = found;
+      if (match == null && phone.isNotEmpty) match = customers.where((c) => c.phone == phone).firstOrNull;
+      match ??= name.isEmpty ? null : customers.where((c) => c.name == name && (phone.isEmpty || c.phone.isEmpty)).firstOrNull;
+      _checkCreditLimit(match, net - paid!);
+    }
     return Sale(
       number: nextInvoice,
       date: DateTime.now(),
@@ -398,7 +404,11 @@ class PosData {
       if (found == null) {
         found = Customer(id: newId(), name: name.isEmpty ? phone : name, phone: phone);
         customers.insert(0, found);
+      } else if (isCredit) {
+        _checkCreditLimit(found, net - paid!);
       }
+    } else if (isCredit) {
+      _checkCreditLimit(found, net - paid!);
     }
     final linkedId = found?.id;
     if (found != null) {
@@ -605,13 +615,33 @@ class PosData {
   }
 
   // ---------- العملاء ----------
-  void saveCustomer(Customer c) {
+  /// حفظ عميل جديد أو تعديله. الرصيد السابق ([Customer.openingBalance]) بيتسجّل للعميل الجديد،
+  /// ولما نعدّل عميل موجود بيتغيّر بس لو [setOpening] = true (المدير بس من الشاشة).
+  void saveCustomer(Customer c, {bool setOpening = false}) {
     if (c.name.trim().isEmpty) throw PosException('ادخل اسم العميل');
+    if (!c.creditLimit.isFinite || c.creditLimit < 0) throw PosException('الحد الأقصى غير صحيح');
+    if (!c.openingBalance.isFinite || c.openingBalance < 0) throw PosException('المديونية السابقة غير صحيحة');
     final i = customers.indexWhere((x) => x.id == c.id);
     if (i >= 0) {
-      customers[i] = c.withOpening(customers[i].openingBalance); // الرصيد المرحّل مش بيتعدّل من الشاشة
+      final old = customers[i];
+      if (setOpening && (c.openingBalance - old.openingBalance).abs() > 0.004) {
+        addLog('تعديل رصيد سابق لعميل', '${c.name}: ${old.openingBalance} ← ${c.openingBalance}');
+        customers[i] = c;
+      } else {
+        customers[i] = c.withOpening(old.openingBalance); // الرصيد المرحّل مش بيتعدّل من الشاشة
+      }
     } else {
       customers.insert(0, c);
+      if (c.openingBalance > 0.004) addLog('إضافة عميل بمديونية سابقة', '${c.name}: ${c.openingBalance}');
+    }
+  }
+
+  /// بيرفض البيع بالأجل لو الدين بعد الفاتورة هيعدّي الحد الأقصى للعميل (لو متحدد).
+  void _checkCreditLimit(Customer? c, double due) {
+    if (c == null || c.creditLimit <= 0) return;
+    final after = money(customerDebt(c.id) + due);
+    if (after > c.creditLimit + 0.004) {
+      throw PosException('البيع ده هيخلّي دين ${c.name} $after، وده أكبر من حده الأقصى ${c.creditLimit}');
     }
   }
 
