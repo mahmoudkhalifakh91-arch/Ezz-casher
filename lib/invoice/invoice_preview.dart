@@ -116,8 +116,8 @@ class _InvoicePreviewState extends State<InvoicePreview> {
     await WidgetsBinding.instance.endOfFrame;
     final boundary = _key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final logical = boundary.size;
-    // 80mm على طابعة 203dpi = حوالي 640 نقطة، يعني 2.1 كفاية (3 كانت بتبطّئ من غير فايدة).
-    final image = await boundary.toImage(pixelRatio: 2.1);
+    // دقة عالية علشان الطابعة/المتصفح لما يصغّر الصورة على نقط الطابعة الخط ما يطلعش مخطط.
+    final image = await boundary.toImage(pixelRatio: 3);
     // بنبعت البكسلات الخام للـ PDF بدل PNG: بيوفّر ضغط وفك ضغط الصورة.
     final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
     final picture = pw.RawImage(

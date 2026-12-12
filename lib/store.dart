@@ -446,13 +446,15 @@ class PosStore extends ChangeNotifier implements SyncHost {
   // ---------- النسخ الاحتياطي ----------
   String exportBackup() => jsonEncode(data.toJson());
 
-  Future<void> restoreBackup(String raw) async {
+  /// [keepSettings]: يسترجع كل الداتا (أصناف، فواتير، مرتجعات، عملاء...) ويسيب إعدادات المحل الحالية زي ما هي.
+  Future<void> restoreBackup(String raw, {bool keepSettings = false}) async {
     final PosData parsed;
     try {
       parsed = PosData.fromJson(jsonDecode(raw) as Map<String, dynamic>);
     } catch (_) {
       throw PosException('ملف النسخة الاحتياطية غير صالح');
     }
+    if (keepSettings) parsed.settings = data.settings;
     final s = sync;
     if (s != null && s.enabled) {
       // المزامنة شغالة: المدير بس. بنمسح السيرفر وبعدها النسخة بتترفع كأنها بيانات جديدة، وباقي الأجهزة تسحبها.

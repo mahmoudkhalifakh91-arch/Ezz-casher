@@ -337,7 +337,7 @@ class AppFooter extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(4),
           child: Text(
-            '© العز للدخان | جميع الحقوق محفوظة',
+            '© Khalifa Tech | جميع الحقوق محفوظة',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
           ),
