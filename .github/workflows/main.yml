@@ -55,15 +55,21 @@ jobs:
         with: { name: AlEzz-Android, path: build/app/outputs/flutter-apk/app-release.apk }
 
   windows:
-    runs-on: windows-latest
+    # windows-2022 بدل windows-latest: الصورة الجديدة مفيهاش أمر unzip اللي flutter-action محتاجه
+    # (كان بيفشل بـ "unzip: command not found" وexit code 127)
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+      # تأمين: لو unzip مش موجود (لو GitHub غيّرت الصورة تاني) بنسطبه قبل flutter-action
+      - name: Ensure unzip
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) { choco install unzip -y --no-progress }
       - uses: subosito/flutter-action@v2
         with: { flutter-version: "${{ env.FLUTTER_VERSION }}", channel: stable }
       - run: flutter doctor -v
       - run: flutter create . --platforms=windows --org com.khalifatech --project-name khalifa_pos
       - run: flutter pub get
-      # بنستخدم PowerShell بدل bash: exit code 127 معناه إن أمر (cp) مش متلاقي في bash بتاع ويندوز
       - name: Copy app icon
         shell: pwsh
         run: Copy-Item -Force platform_assets/windows/app_icon.ico windows/runner/resources/app_icon.ico
