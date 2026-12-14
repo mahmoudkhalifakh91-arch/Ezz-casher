@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'alerts.dart';
 import 'auth.dart';
+import 'config.dart';
 import 'core/models.dart';
 import 'core/pos_data.dart';
 import 'push.dart';
@@ -37,7 +38,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
     }
     final store = PosStore._(prefs, data, error);
     store.auth = auth;
-    if (auth != null) store.sync = SyncEngine(prefs, auth, store);
+    if (auth != null && !offlineMode) store.sync = SyncEngine(prefs, auth, store);
     // المستخدم المحفوظ من آخر دخول (بيشتغل من غير نت)، وبنراجعه مع السيرفر في الخلفية.
     store.user = auth?.restoreUser();
     if (store.user != null) {
@@ -405,6 +406,14 @@ class PosStore extends ChangeNotifier implements SyncHost {
     sync?.start();
     notifyListeners();
     _syncPush();
+  }
+
+  /// إنشاء حساب المدير الأول (نسخة الأوفلاين) ودخوله علطول.
+  Future<void> setupManager(String username, String password) async {
+    final a = auth;
+    if (a == null) throw PosException('خدمة تسجيل الدخول غير متاحة');
+    user = await a.setupManager(username, password);
+    notifyListeners();
   }
 
   /// مراجعة الحساب مع السيرفر: لو اتوقف أو اتشال بنخرّج المستخدم.

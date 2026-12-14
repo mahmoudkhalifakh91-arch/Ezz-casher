@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../config.dart';
 import '../core/format.dart';
 import '../core/models.dart';
 import '../core/pos_data.dart' show PosException;
@@ -623,8 +624,8 @@ class _ServerUsersScreenState extends State<ServerUsersScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                field(name, 'اسم المستخدم (إنجليزي)'),
-                field(pass, 'كلمة المرور (6 على الأقل)', password: true),
+                field(name, offlineMode ? 'اسم المستخدم' : 'اسم المستخدم (إنجليزي)'),
+                field(pass, offlineMode ? 'كلمة المرور (4 على الأقل)' : 'كلمة المرور (6 على الأقل)', password: true),
                 const SizedBox(height: 8),
                 SegmentedButton<String>(
                   showSelectedIcon: false,
@@ -650,6 +651,24 @@ class _ServerUsersScreenState extends State<ServerUsersScreen> {
       {'action': 'create', 'username': name.text, 'password': pass.text, 'role': role},
       'تمت إضافة المستخدم',
     );
+  }
+
+  /// المدير يغيّر كلمة مرور موظف (نسخة الأوفلاين بس).
+  Future<void> _resetPassword(String id, String username) async {
+    final pass = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('كلمة مرور جديدة لـ $username'),
+        content: field(pass, 'كلمة المرور الجديدة (4 على الأقل)', password: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _run({'action': 'reset', 'id': id, 'password': pass.text}, 'تم تغيير كلمة المرور');
   }
 
   @override
@@ -687,6 +706,12 @@ class _ServerUsersScreenState extends State<ServerUsersScreen> {
                       icon: const Icon(Icons.key, color: Colors.orange),
                       onPressed: () => changeMyPasswordDialog(context, widget.store),
                     ),
+                  if (u['id'] != myId && offlineMode)
+                    IconButton(
+                      tooltip: 'تغيير كلمة المرور',
+                      icon: const Icon(Icons.key, color: Colors.orange),
+                      onPressed: () => _resetPassword('${u['id']}', '${u['username']}'),
+                    ),
                   if (u['id'] != myId)
                     Switch(
                       value: u['active'] == true,
@@ -709,10 +734,12 @@ class _ServerUsersScreenState extends State<ServerUsersScreen> {
               ),
             ),
           ),
-        const Padding(
-          padding: EdgeInsets.only(top: 12),
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
           child: Text(
-            'ملحوظة: كل مستخدم بيغيّر كلمة مروره بنفسه من الإعدادات. لو موظف نسيها، أوقف حسابه واعمل له حساب جديد باسم تاني.',
+            offlineMode
+                ? 'ملحوظة: المستخدمين محفوظين على الجهاز ده بس. تقدر تغيّر كلمة مرور أي موظف بزرار المفتاح.'
+                : 'ملحوظة: كل مستخدم بيغيّر كلمة مروره بنفسه من الإعدادات. لو موظف نسيها، أوقف حسابه واعمل له حساب جديد باسم تاني.',
             style: TextStyle(color: Colors.grey),
           ),
         ),
@@ -807,7 +834,7 @@ Future<void> changeMyPasswordDialog(BuildContext context, PosStore store) async 
           mainAxisSize: MainAxisSize.min,
           children: [
             field(current, 'كلمة المرور الحالية', password: true),
-            field(next, 'كلمة المرور الجديدة (6 على الأقل)', password: true),
+            field(next, offlineMode ? 'كلمة المرور الجديدة (4 على الأقل)' : 'كلمة المرور الجديدة (6 على الأقل)', password: true),
             field(again, 'تأكيد كلمة المرور الجديدة', password: true),
           ],
         ),
