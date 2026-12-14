@@ -700,7 +700,8 @@ class PosData {
   double _customerFlow(int id) {
     var debt = 0.0;
     for (final s in sales) {
-      if (s.customerId == id) debt += s.due - s.oldDebtCollected;
+      // الفايض المتحصّل تلقائي بيتسجل كدفعة منفصلة، فمبنخصمهوش هنا تاني (كان بيتخصم مرتين).
+      if (s.customerId == id) debt += s.due;
     }
     for (final r in returns) {
       if (r.customerId == id) debt -= r.creditReduction;

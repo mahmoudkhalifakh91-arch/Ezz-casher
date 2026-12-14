@@ -224,14 +224,6 @@ void openCustomerStatement(BuildContext context, PosStore store, Customer c) {
               'الإجمالي ${egp(s.total)} • المدفوع ${egp(s.paid)}',
               plus: s.due,
             ));
-            if (s.oldDebtCollected > 0.004) {
-              list.add(StatementEntry(
-                s.date,
-                'تحصيل من فاتورة #${invoiceLabel(s.number)}',
-                'فايض المدفوع اتخصم من الدين السابق',
-                minus: s.oldDebtCollected,
-              ));
-            }
           }
           for (final r in d.returns.where((r) => r.customerId == c.id)) {
             list.add(StatementEntry(
