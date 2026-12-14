@@ -349,11 +349,17 @@ class PosData {
       throw PosException('ادخل اسم العميل أو رقم هاتفه للبيع بالأجل');
     }
     if (paid != null && (!paid.isFinite || paid < 0)) throw PosException('المبلغ المدفوع غير صحيح');
+    var overpayApplied = 0.0;
     if (isCredit) {
       var match = found;
       if (match == null && phone.isNotEmpty) match = customers.where((c) => c.phone == phone).firstOrNull;
       match ??= name.isEmpty ? null : customers.where((c) => c.name == name && (phone.isEmpty || c.phone.isEmpty)).firstOrNull;
       _checkCreditLimit(match, net - paid!);
+    } else if (found != null && paid != null && paid > net + 0.004) {
+      // فايض المدفوع هيتحصّل تلقائي من أي دين سابق على نفس العميل (للعرض بس هنا، الفاتورة لسه معاينة).
+      final overpaid = money(paid - net);
+      final priorDebt = customerDebt(found.id);
+      overpayApplied = overpaid > priorDebt ? priorDebt : overpaid;
     }
     return Sale(
       number: nextInvoice,
@@ -367,6 +373,7 @@ class PosData {
       cashier: cashier,
       paymentMethod: paymentMethod.trim(),
       note: note.trim(),
+      oldDebtCollected: money(overpayApplied),
     );
   }
 
@@ -415,6 +422,13 @@ class PosData {
       if (name.isEmpty) name = found.name;
       if (phone.isEmpty) phone = found.phone;
     }
+    // فايض المدفوع عن قيمة الفاتورة دي بيتحصّل تلقائي من أي دين سابق على نفس العميل.
+    var overpayApplied = 0.0;
+    if (!isCredit && found != null && paid != null && paid > net + 0.004) {
+      final overpaid = money(paid - net);
+      final priorDebt = customerDebt(found.id);
+      overpayApplied = overpaid > priorDebt ? priorDebt : overpaid;
+    }
     final sale = Sale(
       number: nextInvoice++,
       date: now ?? DateTime.now(),
@@ -427,12 +441,27 @@ class PosData {
       cashier: cashier,
       paymentMethod: paymentMethod.trim(),
       note: note.trim(),
+      oldDebtCollected: money(overpayApplied),
     );
     for (final it in items) {
       _adjustStock(it.productId, -it.stockUse);
     }
     sales.insert(0, sale);
     if (sale.isCredit) addLog('بيع بالأجل', 'فاتورة ${sale.number} - ${sale.customerName} - الباقي ${sale.due}');
+    if (overpayApplied > 0.004 && found != null) {
+      payments.insert(
+        0,
+        Payment(
+          id: newId(),
+          customerId: found.id,
+          amount: money(overpayApplied),
+          date: sale.date,
+          note: 'فائض سداد تلقائي من فاتورة ${sale.number}',
+          cashier: cashier,
+        ),
+      );
+      addLog('تحصيل فائض سداد تلقائي', '${found.name}: ${money(overpayApplied)} (فاتورة ${sale.number})');
+    }
     return sale;
   }
 
@@ -503,6 +532,7 @@ class PosData {
       paymentMethod: old.paymentMethod,
       note: old.note,
       paidAmount: old.paidAmount == null ? null : (old.paidAmount! > money(items.fold<double>(0, (a, x) => a + x.lineTotal) - discount) ? null : old.paidAmount),
+      oldDebtCollected: old.oldDebtCollected,
     ); // editOpen بيرجع false: الإذن بيتستخدم مرة واحدة
     sales[i] = updated;
     final viaPermission = !actorIsManager ? ' (بإذن المدير ${old.editOpenBy})' : '';
@@ -670,7 +700,7 @@ class PosData {
   double _customerFlow(int id) {
     var debt = 0.0;
     for (final s in sales) {
-      if (s.customerId == id) debt += s.due;
+      if (s.customerId == id) debt += s.due - s.oldDebtCollected;
     }
     for (final r in returns) {
       if (r.customerId == id) debt -= r.creditReduction;
@@ -709,13 +739,23 @@ class PosData {
   }
 
   // ---------- الموردين ----------
-  void saveSupplier(Supplier s) {
+  /// حفظ مورد جديد أو تعديله. المبلغ المستحق سابقًا ([Supplier.openingBalance]) بيتسجّل للمورد الجديد،
+  /// ولما نعدّل مورد موجود بيتغيّر بس لو [setOpening] = true (المدير بس من الشاشة).
+  void saveSupplier(Supplier s, {bool setOpening = false}) {
     if (s.name.trim().isEmpty) throw PosException('ادخل اسم المورد');
+    if (!s.openingBalance.isFinite || s.openingBalance < 0) throw PosException('المبلغ السابق غير صحيح');
     final i = suppliers.indexWhere((x) => x.id == s.id);
     if (i >= 0) {
-      suppliers[i] = s.withOpening(suppliers[i].openingBalance);
+      final old = suppliers[i];
+      if (setOpening && (s.openingBalance - old.openingBalance).abs() > 0.004) {
+        addLog('تعديل مبلغ سابق لمورد', '${s.name}: ${old.openingBalance} ← ${s.openingBalance}');
+        suppliers[i] = s;
+      } else {
+        suppliers[i] = s.withOpening(old.openingBalance);
+      }
     } else {
       suppliers.insert(0, s);
+      if (s.openingBalance > 0.004) addLog('إضافة مورد بمبلغ سابق مستحق', '${s.name}: ${s.openingBalance}');
     }
   }
 
@@ -879,6 +919,17 @@ class PosData {
 
   // ---------- قفل الوردية ----------
   Shift? lastShift(String cashier) => shifts.where((s) => s.cashier == cashier).firstOrNull;
+
+  /// مبيعات وأرباح الوردية الحالية بس: من آخر قفل وردية للكاشير ده لحد دلوقتي.
+  /// قبل أول قفل وردية بتبقى من بداية الاستخدام (زي ما كانت قبل كده)، وبعد كل قفل بتبدأ من صفر.
+  ({double sales, double profit}) shiftTotals(String cashier) {
+    final from = lastShift(cashier)?.to ?? DateTime(2000);
+    final mine = sales.where((s) => s.cashier == cashier && s.date.isAfter(from));
+    return (
+      sales: money(mine.fold<double>(0, (a, s) => a + s.total)),
+      profit: money(mine.fold<double>(0, (a, s) => a + s.profit)),
+    );
+  }
 
   /// ملخص حركة الكاشير من آخر قفل لحد دلوقتي.
   ({DateTime from, double opening, double cashSales, double collections, double refunds, double expenses, double supplierPaid, double expected}) shiftSummary(

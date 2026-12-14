@@ -21,7 +21,6 @@ class SalesDesk extends StatefulWidget {
 class _SalesDeskState extends State<SalesDesk> {
   static const _payMethods = ['نقدي', 'فيزا', 'تحويل بنكي', 'محفظة إلكترونية'];
 
-  final _custSearch = TextEditingController();
   final _cashName = TextEditingController();
   final _cashPhone = TextEditingController();
   final _prodSearch = TextEditingController();
@@ -30,7 +29,8 @@ class _SalesDeskState extends State<SalesDesk> {
   final _paid = TextEditingController();
   final _note = TextEditingController();
 
-  int? _customerId;
+  Customer? _selectedCustomer;
+  final _cashFocus = FocusNode();
   int? _productId;
   bool _credit = false; // نوع البيع: كاش / آجل
   String _payMethod = _payMethods.first;
@@ -39,29 +39,18 @@ class _SalesDeskState extends State<SalesDesk> {
 
   @override
   void dispose() {
-    for (final c in [_custSearch, _cashName, _cashPhone, _prodSearch, _qty, _discount, _paid, _note]) {
+    for (final c in [_cashName, _cashPhone, _prodSearch, _qty, _discount, _paid, _note]) {
       c.dispose();
     }
+    _cashFocus.dispose();
     super.dispose();
   }
 
   // ---------- العميل ----------
-  List<Customer> get _customers {
-    final q = _custSearch.text.trim().toLowerCase();
-    final all = store.data.customers;
-    if (q.isEmpty) return all;
-    return all.where((c) => c.id == _customerId || c.name.toLowerCase().contains(q) || c.phone.contains(q)).toList();
-  }
-
-  void _pickCustomer() {
-    final q = _custSearch.text.trim().toLowerCase();
-    if (q.isEmpty) return;
-    final hit = store.data.customers.where((c) => c.name.toLowerCase().contains(q) || c.phone.contains(q)).firstOrNull;
-    if (hit == null) {
-      toast(context, 'مفيش عميل بالاسم أو الرقم ده', error: true);
-      return;
-    }
-    setState(() => _customerId = hit.id);
+  /// العميل مربوط بس لو النص في الخانة لسه مطابق للي اخترناه؛ لو اتعدّل، بيبقى اسم عميل نقدي/جديد.
+  int? get _customerId {
+    final c = _selectedCustomer;
+    return (c != null && c.name == _cashName.text.trim()) ? c.id : null;
   }
 
   // ---------- المنتج ----------
@@ -171,7 +160,6 @@ class _SalesDeskState extends State<SalesDesk> {
   }
 
   void _reset() {
-    _custSearch.clear();
     _cashName.clear();
     _cashPhone.clear();
     _prodSearch.clear();
@@ -179,7 +167,7 @@ class _SalesDeskState extends State<SalesDesk> {
     _discount.clear();
     _paid.clear();
     _note.clear();
-    _customerId = null;
+    _selectedCustomer = null;
     _productId = null;
     _credit = false;
     _payMethod = _payMethods.first;
@@ -204,7 +192,8 @@ class _SalesDeskState extends State<SalesDesk> {
     }
     // آجل: اللي اتدفع بس (أو صفر)، كاش: فاضي = دفع كامل
     final paid = _credit ? (typed ?? 0) : typed;
-    return (discount: discount, paid: paid != null && paid >= net ? null : paid);
+    // دفع كامل بالظبط = null. لو دفع أكتر من الصافي نسيبه عشان الفايض يتحصّل من الدين السابق.
+    return (discount: discount, paid: paid != null && paid >= net && paid <= net + 0.004 ? null : paid);
   }
 
   /// معاينة قبل الحفظ: مفيش بيع بيتسجّل هنا.
@@ -323,7 +312,6 @@ class _SalesDeskState extends State<SalesDesk> {
     final scheme = Theme.of(context).colorScheme;
     final debtors = store.data.customers.where((c) => store.data.customerDebt(c.id) > 0.004).length;
     final products = _products;
-    final customers = _customers;
     return _panel(
       'فاتورة جديدة',
       Icons.receipt_long,
@@ -331,55 +319,90 @@ class _SalesDeskState extends State<SalesDesk> {
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
         children: [
           _lbl(
-            'بحث عميل للفاتورة',
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _custSearch,
-                    onChanged: (_) => setState(() {}),
-                    onSubmitted: (_) => _pickCustomer(),
-                    decoration: const InputDecoration(hintText: 'اكتب اسم العميل أو الهاتف', isDense: true),
+            'العميل',
+            Autocomplete<Customer>(
+              textEditingController: _cashName,
+              focusNode: _cashFocus,
+              displayStringForOption: (c) => c.name,
+              optionsBuilder: (v) {
+                final q = v.text.trim().toLowerCase();
+                if (q.isEmpty) return const Iterable<Customer>.empty();
+                return store.data.customers.where((c) => c.name.toLowerCase().contains(q) || c.phone.contains(q)).take(20);
+              },
+              onSelected: (c) => setState(() {
+                _selectedCustomer = c;
+                _cashPhone.text = c.phone;
+              }),
+              fieldViewBuilder: (context, controller, focusNode, onSubmit) => TextField(
+                controller: controller,
+                focusNode: focusNode,
+                onChanged: (_) => setState(() {}), // لتحديث المديونية الظاهرة وحالة الربط لحظيًا
+                decoration: const InputDecoration(
+                  hintText: 'اكتب اسم العميل أو الهاتف — لو جديد هيضاف تلقائي باسمه',
+                  isDense: true,
+                  prefixIcon: Icon(Icons.person_search, size: 20),
+                ),
+              ),
+              optionsViewBuilder: (context, onSelected, options) => Align(
+                alignment: AlignmentDirectional.topStart,
+                child: Material(
+                  elevation: 4,
+                  borderRadius: BorderRadius.circular(10),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 230, maxWidth: 340),
+                    child: ListView(
+                      padding: EdgeInsets.zero,
+                      shrinkWrap: true,
+                      children: [
+                        for (final c in options)
+                          Builder(
+                            builder: (_) {
+                              final debt = store.data.customerDebt(c.id);
+                              return ListTile(
+                                dense: true,
+                                title: Text(c.name),
+                                subtitle: c.phone.isEmpty ? null : Text(c.phone),
+                                trailing: debt > 0.004
+                                    ? Text(egp(debt), style: const TextStyle(color: Brand.gold700, fontWeight: FontWeight.w700))
+                                    : null,
+                                onTap: () => onSelected(c),
+                              );
+                            },
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                FilledButton.tonal(onPressed: _pickCustomer, child: const Text('تحديد العميل')),
-              ],
+              ),
             ),
           ),
-          _lbl(
-            'العميل',
-            _box<int?>(
-              value: customers.any((c) => c.id == _customerId) ? _customerId : null,
-              items: [
-                const DropdownMenuItem<int?>(value: null, child: Text('عميل نقدي')),
-                for (final c in customers) DropdownMenuItem<int?>(value: c.id, child: Text(c.phone.isEmpty ? c.name : '${c.name} - ${c.phone}')),
-              ],
-              onChanged: (v) => setState(() => _customerId = v),
-            ),
-          ),
+          Builder(builder: (context) {
+            final id = _customerId;
+            if (id != null) {
+              final debt = store.data.customerDebt(id);
+              return Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  debt > 0.004 ? 'عميل محدد — عليه دين سابق ${egp(debt)}' : 'عميل محدد — مفيش عليه دين',
+                  style: TextStyle(fontSize: 11.5, color: debt > 0.004 ? Brand.gold700 : Colors.green.shade700),
+                ),
+              );
+            }
+            if (_cashName.text.trim().isNotEmpty) {
+              return Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('مفيش عميل بالاسم ده — هيضاف كعميل جديد', style: TextStyle(fontSize: 11.5, color: Theme.of(context).hintColor)),
+              );
+            }
+            return const SizedBox.shrink();
+          }),
           if (_customerId == null)
             _lbl(
-              'اسم العميل النقدي (اختياري)',
-              Row(
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: TextField(
-                      controller: _cashName,
-                      decoration: const InputDecoration(hintText: 'اسم يظهر في الفاتورة', isDense: true),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 2,
-                    child: TextField(
-                      controller: _cashPhone,
-                      keyboardType: TextInputType.phone,
-                      decoration: const InputDecoration(hintText: 'الهاتف', isDense: true),
-                    ),
-                  ),
-                ],
+              'رقم هاتف العميل (اختياري)',
+              TextField(
+                controller: _cashPhone,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(hintText: 'يفيد في البحث عنه لاحقًا', isDense: true),
               ),
             ),
           _lbl(
@@ -586,6 +609,14 @@ class _SalesDeskState extends State<SalesDesk> {
           _row('عدد الأصناف:', '${store.cart.length}'),
           _row('إجمالي الكمية:', num2(store.cart.fold<double>(0, (a, l) => a + l.quantity))),
           _row('ديون سابقة:', egp(prevDebt), color: prevDebt > 0 ? Brand.gold700 : null),
+          if (prevDebt > 0.004 && paidNow > net + 0.004)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                'الفايض عن قيمة الفاتورة (${egp(money((paidNow > net ? paidNow - net : 0).clamp(0, prevDebt)))}) هيتحصّل تلقائي من الدين السابق.',
+                style: const TextStyle(fontSize: 11.5, color: Brand.gold700),
+              ),
+            ),
           _row('إجمالي جديد قبل الخصم:', egp(before)),
           _lbl(
             'خصم على الفاتورة كلها',
@@ -627,8 +658,8 @@ class _SalesDeskState extends State<SalesDesk> {
           ),
           if (store.cart.isNotEmpty) ...[
             const SizedBox(height: 8),
-            if (paidNow > net + 0.004)
-              _row('الباقي للعميل:', egp(money(paidNow - net)), color: Colors.green.shade700)
+            if (paidNow > finalTotal + 0.004)
+              _row('الباقي للعميل:', egp(money(paidNow - finalTotal)), color: Colors.green.shade700)
             else
               _row('المتبقي على العميل:', egp(remaining < 0 ? 0 : remaining), color: remaining > 0.004 ? Brand.gold700 : Colors.green.shade700),
           ],

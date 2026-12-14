@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';
+import '../core/pos_data.dart';
 import '../export.dart';
 import '../invoice/statement_page.dart';
 import '../store.dart';
@@ -223,6 +224,14 @@ void openCustomerStatement(BuildContext context, PosStore store, Customer c) {
               'الإجمالي ${egp(s.total)} • المدفوع ${egp(s.paid)}',
               plus: s.due,
             ));
+            if (s.oldDebtCollected > 0.004) {
+              list.add(StatementEntry(
+                s.date,
+                'تحصيل من فاتورة #${invoiceLabel(s.number)}',
+                'فايض المدفوع اتخصم من الدين السابق',
+                minus: s.oldDebtCollected,
+              ));
+            }
           }
           for (final r in d.returns.where((r) => r.customerId == c.id)) {
             list.add(StatementEntry(
@@ -277,12 +286,19 @@ class SuppliersScreen extends StatefulWidget {
 class _SuppliersScreenState extends State<SuppliersScreen> {
   final _name = TextEditingController();
   final _phone = TextEditingController();
+  final _opening = TextEditingController();
+  final _search = TextEditingController();
   Supplier? _editing;
+
+  /// بدون بحث بنعرض آخر موردين بس (علشان الشاشة تفضل خفيفة لو الموردين كتير).
+  static const _recent = 30;
 
   @override
   void dispose() {
     _name.dispose();
     _phone.dispose();
+    _opening.dispose();
+    _search.dispose();
     super.dispose();
   }
 
@@ -290,20 +306,46 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
         _editing = null;
         _name.clear();
         _phone.clear();
+        _opening.clear();
       });
 
+  void _edit(Supplier s) => setState(() {
+        _editing = s;
+        _name.text = s.name;
+        _phone.text = s.phone;
+        _opening.text = s.openingBalance > 0 ? num2(s.openingBalance) : '';
+      });
+
+  double _amount(TextEditingController c) {
+    if (c.text.trim().isEmpty) return 0;
+    final v = parseNum(c.text);
+    if (v == null) throw PosException('اكتب رقم صحيح');
+    return v;
+  }
+
   void _save() {
+    final manager = widget.store.user?.isManager ?? false;
+    final old = _editing;
     final ok = guard(
       context,
       () => widget.store.mutate(
-        (d) => d.saveSupplier(Supplier(id: _editing?.id ?? d.newId(), name: _name.text.trim(), phone: _phone.text.trim())),
+        (d) => d.saveSupplier(
+          Supplier(
+            id: old?.id ?? d.newId(),
+            name: _name.text.trim(),
+            phone: _phone.text.trim(),
+            // المبلغ المستحق سابقًا للمدير بس
+            openingBalance: manager ? _amount(_opening) : (old?.openingBalance ?? 0),
+          ),
+          setOpening: manager,
+        ),
       ),
       'تم حفظ المورد',
     );
     if (ok) _reset();
   }
 
-  void _open(Supplier s) {
+  void _openStatement(Supplier s) {
     final store = widget.store;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -361,54 +403,216 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
   Widget build(BuildContext context) {
     final d = widget.store.data;
     final manager = widget.store.user?.isManager ?? false;
+    final q = _search.text.trim().toLowerCase();
+    final searching = q.length >= 2;
+    final all = d.suppliers;
+    final shown = searching
+        ? all.where((s) => s.name.toLowerCase().contains(q) || s.phone.contains(q)).take(100).toList()
+        : all.take(_recent).toList();
+
+    Widget formField(Widget f, double w) => SizedBox(width: w, child: f);
+
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        const SectionTitle('إضافة / تعديل مورد'),
-        field(_name, 'اسم المورد'),
-        field(_phone, 'رقم الهاتف', onSubmitted: (_) => _save()),
-        Wrap(
-          spacing: 8,
-          children: [
-            FilledButton(onPressed: _save, child: const Text('حفظ')),
-            if (_editing != null) OutlinedButton(onPressed: _reset, child: const Text('إلغاء')),
-          ],
-        ),
-        SectionTitle('الموردين (إجمالي المستحق ${egp(d.totalSupplierDebts)})'),
-        if (d.suppliers.isEmpty) const EmptyState('لا يوجد موردين بعد'),
-        for (final s in d.suppliers)
-          Card(
-            child: ListTile(
-              onTap: () => _open(s),
-              title: Text(s.name),
-              subtitle: Text('${s.phone}${s.phone.isEmpty ? '' : '  •  '}المستحق له: ${egp(d.supplierBalance(s.id))}'),
-              trailing: manager
-                  ? Row(
-                      mainAxisSize: MainAxisSize.min,
+        SectionTitle(_editing == null ? 'إضافة مورد' : 'تعديل مورد: ${_editing!.name}'),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                const gap = 12.0;
+                final cols = box.maxWidth >= 600 ? 3 : (box.maxWidth >= 400 ? 2 : 1);
+                final w = (box.maxWidth - gap * (cols - 1)) / cols;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: gap,
                       children: [
-                        IconButton(
-                          icon: const Icon(Icons.edit, color: Colors.orange),
-                          onPressed: () => setState(() {
-                            _editing = s;
-                            _name.text = s.name;
-                            _phone.text = s.phone;
-                          }),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete, color: Colors.red),
-                          onPressed: () async {
-                            if (await confirm(context, 'حذف المورد "${s.name}"؟')) {
-                              if (!context.mounted) return;
-                              guard(context, () => widget.store.mutate((d) => d.deleteSupplier(s.id)), 'تم حذف المورد');
-                            }
-                          },
-                        ),
+                        formField(field(_name, 'اسم المورد'), w),
+                        formField(field(_phone, 'رقم الهاتف'), w),
+                        if (manager)
+                          formField(
+                            field(_opening, 'له عندي مبلغ سابق قد ايه', number: true, hint: 'لو عليك فلوس له قبل البرنامج'),
+                            w,
+                          ),
                       ],
-                    )
-                  : null,
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: _save,
+                          icon: Icon(_editing == null ? Icons.local_shipping_outlined : Icons.save),
+                          label: Text(_editing == null ? 'إضافة المورد' : 'حفظ التعديل'),
+                        ),
+                        if (_editing != null) OutlinedButton(onPressed: _reset, child: const Text('إلغاء')),
+                      ],
+                    ),
+                  ],
+                );
+              },
             ),
           ),
+        ),
+        SectionTitle('الموردين (${all.length})  •  إجمالي المستحق ${egp(d.totalSupplierDebts)}'),
+        TextField(
+          controller: _search,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            labelText: 'بحث عن مورد',
+            hintText: 'اكتب حرفين أو أكتر من الاسم أو الهاتف',
+            prefixIcon: Icon(Icons.search),
+          ),
+        ),
+        const SizedBox(height: 6),
+        if (all.isEmpty) const EmptyState('لا يوجد موردين بعد'),
+        if (all.isNotEmpty && !searching && all.length > _recent)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              'بنعرض آخر $_recent مورد. اكتب حرفين أو أكتر في البحث للوصول لباقي الموردين.',
+              style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+            ),
+          ),
+        if (searching && shown.isEmpty) const EmptyState('مفيش مورد بالاسم ده'),
+        for (final s in shown)
+          _SupplierRow(
+            key: ValueKey(s.id),
+            store: widget.store,
+            supplier: s,
+            manager: manager,
+            onEdit: () => _edit(s),
+            onStatement: () => _openStatement(s),
+            onDeleted: () {
+              if (mounted && _editing?.id == s.id) _reset();
+            },
+          ),
       ],
+    );
+  }
+}
+
+/// صف مورد: بياناته والمستحق له وسداد مباشر من غير ما تفتح شاشة تانية.
+class _SupplierRow extends StatefulWidget {
+  const _SupplierRow({
+    super.key,
+    required this.store,
+    required this.supplier,
+    required this.manager,
+    required this.onEdit,
+    required this.onStatement,
+    required this.onDeleted,
+  });
+  final PosStore store;
+  final Supplier supplier;
+  final bool manager;
+  final VoidCallback onEdit, onStatement, onDeleted;
+  @override
+  State<_SupplierRow> createState() => _SupplierRowState();
+}
+
+class _SupplierRowState extends State<_SupplierRow> {
+  final _pay = TextEditingController();
+
+  @override
+  void dispose() {
+    _pay.dispose();
+    super.dispose();
+  }
+
+  void _collect() {
+    final v = parseNum(_pay.text);
+    if (v == null) {
+      toast(context, 'ادخل مبلغ الدفعة', error: true);
+      return;
+    }
+    final ok = guard(
+      context,
+      () => widget.store.mutate(
+        (d) => d.addSupplierPayment(widget.supplier.id, v, cashier: widget.store.user?.username ?? ''),
+      ),
+      'تم تسجيل الدفعة',
+    );
+    if (ok) _pay.clear();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.supplier;
+    final d = widget.store.data;
+    final bal = d.supplierBalance(s.id);
+    final owed = bal > 0.004;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(s.name, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+            if (s.phone.isNotEmpty) Text(s.phone, style: TextStyle(fontSize: 12.5, color: Theme.of(context).hintColor)),
+            const SizedBox(height: 6),
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: 'المستحق له: ', style: TextStyle(color: Theme.of(context).hintColor, fontSize: 12.5)),
+                  TextSpan(
+                    text: owed ? egp(bal) : 'لا يوجد',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: owed ? Colors.red.shade700 : Colors.green.shade700),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (owed) ...[
+                  SizedBox(
+                    width: 150,
+                    child: TextField(
+                      controller: _pay,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      onSubmitted: (_) => _collect(),
+                      decoration: const InputDecoration(labelText: 'مبلغ الدفعة', isDense: true),
+                    ),
+                  ),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+                    onPressed: _collect,
+                    icon: const Icon(Icons.payments_outlined, size: 18),
+                    label: const Text('دفع'),
+                  ),
+                  TextButton(onPressed: () => _pay.text = num2(bal), child: const Text('المبلغ كله')),
+                ],
+                OutlinedButton.icon(
+                  onPressed: widget.onStatement,
+                  icon: const Icon(Icons.receipt_long, size: 18),
+                  label: const Text('كشف حساب'),
+                ),
+                if (widget.manager) ...[
+                  IconButton(tooltip: 'تعديل', icon: const Icon(Icons.edit, color: Colors.orange), onPressed: widget.onEdit),
+                  IconButton(
+                    tooltip: 'حذف',
+                    icon: const Icon(Icons.delete, color: Colors.red),
+                    onPressed: () async {
+                      if (await confirm(context, 'حذف المورد "${s.name}"؟')) {
+                        if (!context.mounted) return;
+                        final ok = guard(context, () => widget.store.mutate((d) => d.deleteSupplier(s.id)), 'تم حذف المورد');
+                        if (ok) widget.onDeleted();
+                      }
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

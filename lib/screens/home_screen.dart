@@ -317,6 +317,8 @@ class _Stats extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final d = store.data;
+    // مبيعات وأرباح الوردية الحالية بس (بتتصفر وتبدأ من جديد كل ما تقفل وردية).
+    final shift = d.shiftTotals(store.user?.username ?? '');
     final dark = isDark(context);
     final scheme = Theme.of(context).colorScheme;
 
@@ -375,8 +377,8 @@ class _Stats extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6),
       child: Row(
         children: [
-          card('إجمالي المبيعات', egp(d.totalSales), Icons.attach_money),
-          card('إجمالي الأرباح', egp(d.totalProfit), Icons.trending_up),
+          card('مبيعات الوردية', egp(shift.sales), Icons.attach_money),
+          card('أرباح الوردية', egp(shift.profit), Icons.trending_up),
           card('عدد المنتجات', '${d.products.length}', Icons.inventory_2),
           card('تحذير مخزون منخفض', '${d.lowCount}', Icons.warning_amber, warn: true),
         ],

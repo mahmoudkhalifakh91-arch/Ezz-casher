@@ -400,6 +400,10 @@ class Sale {
   /// اسم المدير اللي فتح التعديل.
   final String editOpenBy;
 
+  /// فايض المدفوع اللي اتحصّل تلقائي من دين سابق على نفس العميل (غير فاتورة النهارده).
+  /// للعرض على الفاتورة بس؛ مالوش علاقة بحساب [due] أو [paid] بتوع الفاتورة دي.
+  final double oldDebtCollected;
+
   const Sale({
     required this.number,
     required this.date,
@@ -414,6 +418,7 @@ class Sale {
     this.editOpenBy = '',
     this.paymentMethod = '',
     this.note = '',
+    this.oldDebtCollected = 0,
   });
 
   /// نسخة بنفس الفاتورة مع فتح/قفل التعديل.
@@ -431,6 +436,7 @@ class Sale {
         editOpenBy: open ? by : '',
         paymentMethod: paymentMethod,
         note: note,
+        oldDebtCollected: oldDebtCollected,
       );
 
   double get subtotal => money(items.fold<double>(0, (s, i) => s + i.lineTotal));
@@ -456,6 +462,7 @@ class Sale {
         'editOpenBy': editOpenBy,
         'paymentMethod': paymentMethod,
         'note': note,
+        'oldDebtCollected': oldDebtCollected,
       };
 
   factory Sale.fromJson(Map<String, dynamic> j) => Sale(
@@ -472,6 +479,7 @@ class Sale {
         editOpenBy: j['editOpenBy'] as String? ?? '',
         paymentMethod: j['paymentMethod'] as String? ?? '',
         note: j['note'] as String? ?? '',
+        oldDebtCollected: _d(j['oldDebtCollected']),
       );
 }
 

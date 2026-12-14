@@ -148,4 +148,65 @@ void main() {
     expect(s.due, 160);
     expect(d.customerDebt(901), 260);
   });
+
+  test('مبيعات وأرباح الوردية تتصفر بعد قفل الوردية وتبدأ من جديد', () {
+    final d = PosData.sample();
+    d.completeSale([unitLine(d, 1, 2)], cashier: 'ali'); // 160، ربح (80-50)*2=60
+    expect(d.shiftTotals('ali').sales, 160);
+    expect(d.shiftTotals('ali').profit, 60);
+    d.closeShift('ali', opening: 0, counted: 160);
+    expect(d.shiftTotals('ali').sales, 0);
+    expect(d.shiftTotals('ali').profit, 0);
+    d.completeSale([unitLine(d, 1, 1)], cashier: 'ali'); // 80 بس بعد القفل
+    expect(d.shiftTotals('ali').sales, 80);
+    // كاشير تاني مابيتأثرش بقفل وردية ali
+    d.completeSale([unitLine(d, 1, 1)], cashier: 'sara');
+    expect(d.shiftTotals('sara').sales, 80);
+  });
+  test('فايض المدفوع عن قيمة الفاتورة بيتحصّل تلقائي من الدين السابق (جزئي)', () {
+    final d = PosData.sample();
+    d.saveCustomer(const Customer(id: 950, name: 'سامي', openingBalance: 100));
+    final s = d.completeSale([unitLine(d, 1, 2)], customerId: 950, paid: 180); // net=160، فايض=20
+    expect(s.due, 0);
+    expect(s.oldDebtCollected, 20);
+    expect(d.customerDebt(950), 80); // 100 - 20
+    expect(d.payments.first.customerId, 950);
+    expect(d.payments.first.amount, 20);
+  });
+
+  test('فايض المدفوع لو أكبر من الدين السابق بيتحصّل منه بس، والباقي مش بيتسجل كدين سالب', () {
+    final d = PosData.sample();
+    d.saveCustomer(const Customer(id: 951, name: 'منى', openingBalance: 30));
+    final s = d.completeSale([unitLine(d, 1, 2)], customerId: 951, paid: 250); // net=160، فايض=90
+    expect(s.oldDebtCollected, 30); // الدين كله بس، الباقي (60) فكة للعميل
+    expect(d.customerDebt(951), 0);
+  });
+
+  test('previewSale بيحسب الفايض للعرض بس من غير ما يسجل دفعة أو يغيّر دين العميل', () {
+    final d = PosData.sample();
+    d.saveCustomer(const Customer(id: 952, name: 'كريم', openingBalance: 100));
+    final paymentsBefore = d.payments.length;
+    final draft = d.previewSale([unitLine(d, 1, 2)], customerId: 952, paid: 180);
+    expect(draft.oldDebtCollected, 20);
+    expect(d.payments.length, paymentsBefore); // مفيش دفعة اتسجلت فعلاً
+    expect(d.customerDebt(952), 100); // الدين لسه زي ما هو
+  });
+
+  test('مورد جديد بمبلغ مستحق سابق: يظهر في supplierBalance والدفع ينزّله', () {
+    final d = PosData.sample();
+    d.saveSupplier(const Supplier(id: 960, name: 'مورد قديم', openingBalance: 400));
+    expect(d.supplierBalance(960), 400);
+    d.addSupplierPayment(960, 150);
+    expect(d.supplierBalance(960), 250);
+  });
+
+  test('تعديل مورد: المبلغ السابق مبيتغيّرش إلا لو setOpening', () {
+    final d = PosData.sample();
+    d.saveSupplier(const Supplier(id: 961, name: 'م', openingBalance: 100));
+    d.saveSupplier(const Supplier(id: 961, name: 'م', openingBalance: 999));
+    expect(d.supplierBalance(961), 100);
+    d.saveSupplier(const Supplier(id: 961, name: 'م', openingBalance: 300), setOpening: true);
+    expect(d.supplierBalance(961), 300);
+  });
+
 }
