@@ -11,15 +11,16 @@ import '../core/device_ids.dart';
 
 typedef AmountResult = ({double amount, String note});
 
-Future<AmountResult?> askAmount(BuildContext context, String title, {String label = 'المبلغ', double? due}) =>
+Future<AmountResult?> askAmount(BuildContext context, String title,
+        {String label = 'المبلغ', double? due, String noteLabel = 'ملاحظة (اختياري)'}) =>
     showDialog<AmountResult>(
       context: context,
-      builder: (_) => _AmountDialog(title: title, label: label, due: due),
+      builder: (_) => _AmountDialog(title: title, label: label, due: due, noteLabel: noteLabel),
     );
 
 class _AmountDialog extends StatefulWidget {
-  const _AmountDialog({required this.title, required this.label, this.due});
-  final String title, label;
+  const _AmountDialog({required this.title, required this.label, this.due, this.noteLabel = 'ملاحظة (اختياري)'});
+  final String title, label, noteLabel;
   final double? due;
   @override
   State<_AmountDialog> createState() => _AmountDialogState();
@@ -48,7 +49,7 @@ class _AmountDialogState extends State<_AmountDialog> {
                 child: Text('المستحق: ${egp(widget.due!)}', style: const TextStyle(fontWeight: FontWeight.w700)),
               ),
             field(_amount, widget.label, number: true),
-            field(_note, 'ملاحظة (اختياري)'),
+            field(_note, widget.noteLabel),
           ],
         ),
         actions: [
@@ -235,6 +236,9 @@ void openCustomerStatement(BuildContext context, PosStore store, Customer c) {
           }
           for (final p in d.payments.where((p) => p.customerId == c.id)) {
             list.add(StatementEntry(p.date, 'دفعة', p.note, minus: p.amount));
+          }
+          for (final a in d.debtAdds.where((a) => a.customerId == c.id)) {
+            list.add(StatementEntry(a.date, 'دين مضاف', a.note, plus: a.amount));
           }
           final open = d.customers.where((x) => x.id == c.id).firstOrNull?.openingBalance ?? 0;
           if (open.abs() > 0.004) {

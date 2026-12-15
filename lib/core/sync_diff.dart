@@ -90,6 +90,16 @@ final List<SyncCollection> syncCollections = [
     attributed: true,
   ),
   SyncCollection(
+    name: 'debtAdds',
+    entities: (d) => d.debtAdds,
+    idOf: (e) => (e as DebtAdd).id,
+    toJson: (e) => (e as DebtAdd).toJson(),
+    upsert: (d, j) => _put<DebtAdd>(d.debtAdds, DebtAdd.fromJson(j), (x) => x.id),
+    remove: (d, id) => d.debtAdds.removeWhere((x) => x.id == id),
+    clear: (d) => d.debtAdds.clear(),
+    attributed: true,
+  ),
+  SyncCollection(
     name: 'expenses',
     entities: (d) => d.expenses,
     idOf: (e) => (e as Expense).id,

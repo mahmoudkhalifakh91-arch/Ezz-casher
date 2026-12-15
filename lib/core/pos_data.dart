@@ -17,6 +17,7 @@ class PosData {
   List<AppUser> users;
   AppSettings settings;
   List<Payment> payments;
+  List<DebtAdd> debtAdds;
   List<Supplier> suppliers;
   List<SupplierPayment> supplierPayments;
   List<Expense> expenses;
@@ -40,6 +41,7 @@ class PosData {
     List<AppUser>? users,
     AppSettings? settings,
     List<Payment>? payments,
+    List<DebtAdd>? debtAdds,
     List<Supplier>? suppliers,
     List<SupplierPayment>? supplierPayments,
     List<Expense>? expenses,
@@ -50,6 +52,7 @@ class PosData {
     this.nextInvoice = 1001,
   })  : products = products ?? [],
         payments = payments ?? [],
+        debtAdds = debtAdds ?? [],
         suppliers = suppliers ?? [],
         supplierPayments = supplierPayments ?? [],
         expenses = expenses ?? [],
@@ -192,6 +195,7 @@ class PosData {
     final pay0 = payments.length;
     payments.removeWhere((p) => cIds.contains(p.customerId));
     n += pay0 - payments.length;
+    debtAdds.removeWhere((x) => cIds.contains(x.customerId));
 
     n += pIds.length + cIds.length;
     products.removeWhere((p) => pIds.contains(p.id));
@@ -709,6 +713,9 @@ class PosData {
     for (final p in payments) {
       if (p.customerId == id) debt -= p.amount;
     }
+    for (final a in debtAdds) {
+      if (a.customerId == id) debt += a.amount;
+    }
     return debt;
   }
 
@@ -730,6 +737,31 @@ class PosData {
     payments.insert(0, p);
     addLog('تحصيل من عميل', '${c.name}: ${p.amount}');
     return p;
+  }
+
+  /// إضافة دين يدوي على عميل (لفاتورة اتنسي أجلها أو مبلغ من غير فاتورة).
+  DebtAdd addDebt(int customerId, double amount, {String note = '', String cashier = '', DateTime? now}) {
+    final c = customers.where((x) => x.id == customerId).firstOrNull;
+    if (c == null) throw PosException('العميل غير موجود');
+    if (!amount.isFinite || amount <= 0) throw PosException('ادخل مبلغ صحيح');
+    final a = DebtAdd(
+      id: newId(),
+      customerId: customerId,
+      amount: money(amount),
+      date: now ?? DateTime.now(),
+      note: note.trim(),
+      cashier: cashier,
+    );
+    debtAdds.insert(0, a);
+    addLog('إضافة دين على عميل', '${c.name}: ${a.amount}${a.note.isEmpty ? '' : ' (${a.note})'}');
+    return a;
+  }
+
+  void deleteDebtAdd(int id) {
+    final a = debtAdds.where((x) => x.id == id).firstOrNull;
+    if (a == null) return;
+    debtAdds.removeWhere((x) => x.id == id);
+    addLog('حذف دين مضاف', '${a.amount}');
   }
 
   void deletePayment(int id) {
@@ -1057,6 +1089,7 @@ class PosData {
         'users': users.map((e) => e.toJson()).toList(),
         'settings': settings.toJson(),
         'payments': payments.map((e) => e.toJson()).toList(),
+        'debtAdds': debtAdds.map((e) => e.toJson()).toList(),
         'suppliers': suppliers.map((e) => e.toJson()).toList(),
         'supplierPayments': supplierPayments.map((e) => e.toJson()).toList(),
         'expenses': expenses.map((e) => e.toJson()).toList(),
@@ -1079,6 +1112,7 @@ class PosData {
       users: list('users', AppUser.fromJson),
       settings: j['settings'] is Map<String, dynamic> ? AppSettings.fromJson(j['settings'] as Map<String, dynamic>) : AppSettings(),
       payments: list('payments', Payment.fromJson),
+      debtAdds: list('debtAdds', DebtAdd.fromJson),
       suppliers: list('suppliers', Supplier.fromJson),
       supplierPayments: list('supplierPayments', SupplierPayment.fromJson),
       expenses: list('expenses', Expense.fromJson),

@@ -209,4 +209,17 @@ void main() {
     expect(d.supplierBalance(961), 300);
   });
 
+
+  test('إضافة دين يدوي بيزوّد المديونية وبيتحفظ ويتسجل في الدفعات بعد كده', () {
+    final d = PosData.sample();
+    d.saveCustomer(const Customer(id: 960, name: 'حسام', openingBalance: 900));
+    d.addDebt(960, 250, note: 'فاتورة منسية');
+    expect(d.customerDebt(960), 1150);
+    expect(() => d.addDebt(960, 0), throwsA(isA<PosException>()));
+    d.addPayment(960, 150);
+    expect(d.customerDebt(960), 1000);
+    final back = PosData.fromJson(d.toJson());
+    expect(back.customerDebt(960), 1000);
+    expect(back.debtAdds.single.note, 'فاتورة منسية');
+  });
 }

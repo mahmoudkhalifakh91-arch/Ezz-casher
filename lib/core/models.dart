@@ -706,6 +706,38 @@ class Payment {
       );
 }
 
+/// دين مضاف يدويًا على عميل (فاتورة اتنسي أجلها أو مبلغ مستحق من غير فاتورة). بيزوّد المديونية.
+class DebtAdd {
+  final int id, customerId;
+  final double amount;
+  final DateTime date;
+  final String note, cashier;
+  const DebtAdd({
+    required this.id,
+    required this.customerId,
+    required this.amount,
+    required this.date,
+    this.note = '',
+    this.cashier = '',
+  });
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'customerId': customerId,
+        'amount': amount,
+        'date': date.toIso8601String(),
+        'note': note,
+        'cashier': cashier,
+      };
+  factory DebtAdd.fromJson(Map<String, dynamic> j) => DebtAdd(
+        id: _i(j['id']),
+        customerId: _i(j['customerId']),
+        amount: _d(j['amount']),
+        date: DateTime.parse(j['date'] as String),
+        note: j['note'] as String? ?? '',
+        cashier: j['cashier'] as String? ?? '',
+      );
+}
+
 class Supplier {
   final int id;
   final String name, phone;
