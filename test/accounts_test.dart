@@ -222,4 +222,17 @@ void main() {
     expect(back.customerDebt(960), 1000);
     expect(back.debtAdds.single.note, 'فاتورة منسية');
   });
+
+  test('إضافة دين يدوي للمورد بيزوّد المستحق وبيتحفظ ومعاه الحذف محمي', () {
+    final d = PosData.sample();
+    d.saveSupplier(const Supplier(id: 970, name: 'مورد', openingBalance: 100));
+    d.addSupplierDebt(970, 400, note: 'مشتريات منسية');
+    expect(d.supplierBalance(970), 500);
+    expect(() => d.addSupplierDebt(970, -1), throwsA(isA<PosException>()));
+    d.addSupplierPayment(970, 200);
+    expect(d.supplierBalance(970), 300);
+    final back = PosData.fromJson(d.toJson());
+    expect(back.supplierBalance(970), 300);
+    expect(() => back.deleteSupplier(970), throwsA(isA<PosException>()));
+  });
 }

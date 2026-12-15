@@ -164,6 +164,16 @@ final List<SyncCollection> syncCollections = [
     managerOnly: true,
   ),
   SyncCollection(
+    name: 'supplierDebtAdds',
+    entities: (d) => d.supplierDebtAdds,
+    idOf: (e) => (e as SupplierDebtAdd).id,
+    toJson: (e) => (e as SupplierDebtAdd).toJson(),
+    upsert: (d, j) => _put<SupplierDebtAdd>(d.supplierDebtAdds, SupplierDebtAdd.fromJson(j), (x) => x.id),
+    remove: (d, id) => d.supplierDebtAdds.removeWhere((x) => x.id == id),
+    clear: (d) => d.supplierDebtAdds.clear(),
+    attributed: true,
+  ),
+  SyncCollection(
     name: 'supplierPayments',
     entities: (d) => d.supplierPayments,
     idOf: (e) => (e as SupplierPayment).id,

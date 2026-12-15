@@ -738,6 +738,38 @@ class DebtAdd {
       );
 }
 
+/// دين مضاف يدويًا للمورد (مشتريات اتنسي أجلها أو مبلغ مستحق للمورد من غير فاتورة مشتريات).
+class SupplierDebtAdd {
+  final int id, supplierId;
+  final double amount;
+  final DateTime date;
+  final String note, cashier;
+  const SupplierDebtAdd({
+    required this.id,
+    required this.supplierId,
+    required this.amount,
+    required this.date,
+    this.note = '',
+    this.cashier = '',
+  });
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'supplierId': supplierId,
+        'amount': amount,
+        'date': date.toIso8601String(),
+        'note': note,
+        'cashier': cashier,
+      };
+  factory SupplierDebtAdd.fromJson(Map<String, dynamic> j) => SupplierDebtAdd(
+        id: _i(j['id']),
+        supplierId: _i(j['supplierId']),
+        amount: _d(j['amount']),
+        date: DateTime.parse(j['date'] as String),
+        note: j['note'] as String? ?? '',
+        cashier: j['cashier'] as String? ?? '',
+      );
+}
+
 class Supplier {
   final int id;
   final String name, phone;

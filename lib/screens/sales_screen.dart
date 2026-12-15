@@ -64,7 +64,7 @@ class _SalesScreenState extends State<SalesScreen> {
   }
 
   /// تسجيل البيع فعلاً. بيرجّع الفاتورة أو null لو فشل.
-  Sale? _commit(double discount, int? customerId, String name, String phone, double? paid) {
+  Sale? _commit(double discount, int? customerId, String name, String phone, double? paid, String payMethod, String note) {
     try {
       final sale = widget.store.checkout(
         discount: discount,
@@ -72,6 +72,8 @@ class _SalesScreenState extends State<SalesScreen> {
         customerName: name,
         customerPhone: phone,
         paid: paid,
+        paymentMethod: payMethod,
+        note: note,
       );
       toast(context, 'اكتملت عملية البيع');
       return sale;
@@ -82,8 +84,8 @@ class _SalesScreenState extends State<SalesScreen> {
   }
 
   /// طباعة: يسجّل البيع ويفتح الطباعة.
-  Future<void> _checkout(double discount, int? customerId, String name, String phone, double? paid) async {
-    final sale = _commit(discount, customerId, name, phone, paid);
+  Future<void> _checkout(double discount, int? customerId, String name, String phone, double? paid, String payMethod, String note) async {
+    final sale = _commit(discount, customerId, name, phone, paid, payMethod, note);
     if (sale == null || !mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => InvoicePreview(store: widget.store, sale: sale, autoPrint: true)),
@@ -91,12 +93,12 @@ class _SalesScreenState extends State<SalesScreen> {
   }
 
   /// حفظ بدون طباعة.
-  void _saveOnly(double discount, int? customerId, String name, String phone, double? paid) {
-    _commit(discount, customerId, name, phone, paid);
+  void _saveOnly(double discount, int? customerId, String name, String phone, double? paid, String payMethod, String note) {
+    _commit(discount, customerId, name, phone, paid, payMethod, note);
   }
 
   /// معاينة قبل الحفظ: مفيش بيع بيتسجّل غير من زراري الطباعة / الحفظ جوه المعاينة.
-  Future<void> _preview(double discount, int? customerId, String name, String phone, double? paid) async {
+  Future<void> _preview(double discount, int? customerId, String name, String phone, double? paid, String payMethod, String note) async {
     final Sale draft;
     try {
       draft = widget.store.previewCheckout(
@@ -105,6 +107,8 @@ class _SalesScreenState extends State<SalesScreen> {
         customerName: name,
         customerPhone: phone,
         paid: paid,
+        paymentMethod: payMethod,
+        note: note,
       );
     } catch (e) {
       toast(context, '$e', error: true);
@@ -115,7 +119,7 @@ class _SalesScreenState extends State<SalesScreen> {
         builder: (_) => InvoicePreview(
           store: widget.store,
           sale: draft,
-          onCommit: () async => _commit(discount, customerId, name, phone, paid),
+          onCommit: () async => _commit(discount, customerId, name, phone, paid, payMethod, note),
         ),
       ),
     );
@@ -481,13 +485,13 @@ class _SalesScreenState extends State<SalesScreen> {
                           listenable: store,
                           builder: (_, __) => CartPanel(
                             store: store,
-                            onCheckout: (d, c, n, p, pd) {
+                            onCheckout: (d, c, n, p, pd, pm, nt) {
                               Navigator.pop(sheet);
-                              _checkout(d, c, n, p, pd);
+                              _checkout(d, c, n, p, pd, pm, nt);
                             },
-                            onSaveOnly: (d, c, n, p, pd) {
+                            onSaveOnly: (d, c, n, p, pd, pm, nt) {
                               Navigator.pop(sheet);
-                              _saveOnly(d, c, n, p, pd);
+                              _saveOnly(d, c, n, p, pd, pm, nt);
                             },
                             onPreview: _preview,
                           ),
@@ -541,22 +545,29 @@ class CartPanel extends StatefulWidget {
   final PosStore store;
 
   /// طباعة: تسجيل البيع وفتح الطباعة.
-  final void Function(double discount, int? customerId, String name, String phone, double? paid) onCheckout;
+  final void Function(double discount, int? customerId, String name, String phone, double? paid, String payMethod, String note) onCheckout;
 
   /// حفظ بدون طباعة.
-  final void Function(double discount, int? customerId, String name, String phone, double? paid) onSaveOnly;
+  final void Function(double discount, int? customerId, String name, String phone, double? paid, String payMethod, String note) onSaveOnly;
 
   /// معاينة قبل التسجيل.
-  final void Function(double discount, int? customerId, String name, String phone, double? paid) onPreview;
+  final void Function(double discount, int? customerId, String name, String phone, double? paid, String payMethod, String note) onPreview;
   @override
   State<CartPanel> createState() => _CartPanelState();
 }
 
 class _CartPanelState extends State<CartPanel> {
+  static const _payMethods = ['نقدي', 'فيزا', 'تحويل بنكي', 'محفظة إلكترونية'];
+
   final _discount = TextEditingController();
   final _paid = TextEditingController();
   final _name = TextEditingController();
   final _phone = TextEditingController();
+  final _note = TextEditingController();
+  final _nameFocus = FocusNode();
+  Customer? _selectedCustomer;
+  bool _credit = false; // نوع البيع: كاش / آجل
+  String _payMethod = _payMethods.first;
   bool _hadItems = false;
 
   @override
@@ -565,7 +576,26 @@ class _CartPanelState extends State<CartPanel> {
     _paid.dispose();
     _name.dispose();
     _phone.dispose();
+    _note.dispose();
+    _nameFocus.dispose();
     super.dispose();
+  }
+
+  /// العميل مربوط بس لو النص في الخانة لسه مطابق للي اخترناه؛ لو اتعدّل بيبقى عميل نقدي/جديد.
+  int? get _customerId {
+    final c = _selectedCustomer;
+    return (c != null && c.name == _name.text.trim()) ? c.id : null;
+  }
+
+  void _clearForm() {
+    _discount.clear();
+    _paid.clear();
+    _name.clear();
+    _phone.clear();
+    _note.clear();
+    _selectedCustomer = null;
+    _credit = false;
+    _payMethod = _payMethods.first;
   }
 
   Future<void> _editQuantity(CartLine l, Product p) async {
@@ -720,10 +750,7 @@ class _CartPanelState extends State<CartPanel> {
     if (_hadItems && store.cart.isEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _discount.clear();
-        _paid.clear();
-        _name.clear();
-        _phone.clear();
+        setState(_clearForm);
       });
     }
     _hadItems = store.cart.isNotEmpty;
@@ -757,8 +784,14 @@ class _CartPanelState extends State<CartPanel> {
 
     final discount = _discount.text.trim().isEmpty ? 0.0 : parseNum(_discount.text);
     final valid = discount != null && discount >= 0 && discount <= store.cartTotal;
-    final net = money(store.cartTotal - (valid ? discount : 0));
-    final paid = parseNum(_paid.text);
+    final disc = valid ? discount : 0.0;
+    final net = money(store.cartTotal - disc);
+    final custId = _customerId;
+    final prevDebt = custId == null ? 0.0 : store.data.customerDebt(custId);
+    final finalTotal = money(net + prevDebt);
+    final typed = parseNum(_paid.text);
+    final paidNow = _paid.text.trim().isEmpty ? (_credit ? 0.0 : net) : (typed ?? 0);
+    final remaining = money(finalTotal - paidNow);
 
     Widget line(String label, String value, {Color? color, double size = 14}) => Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -775,6 +808,37 @@ class _CartPanelState extends State<CartPanel> {
           ],
         );
 
+    // بيجهّز بيانات الفاتورة (زي نموذج الفاتورة)، أو بيرجّع null (مع رسالة) لو فيه حاجة ناقصة
+    ({double d, double? paidV})? args() {
+      final typedV = _paid.text.trim().isEmpty ? null : parseNum(_paid.text);
+      if (_paid.text.trim().isNotEmpty && typedV == null) {
+        toast(context, 'المبلغ المدفوع غير صحيح', error: true);
+        return null;
+      }
+      // آجل: اللي اتدفع بس (أو صفر)، كاش: فاضي = دفع كامل
+      final p = _credit ? (typedV ?? 0) : typedV;
+      // دفع كامل بالظبط = null. لو دفع أكتر من الصافي نسيبه علشان الفايض يتحصّل من الدين السابق.
+      final paidV = (p != null && p >= net && p <= net + 0.004) ? null : p;
+      final owes = paidV != null && paidV < net - 0.004;
+      if (owes && _customerId == null && _name.text.trim().isEmpty && _phone.text.trim().isEmpty) {
+        toast(context, 'ادخل اسم العميل أو رقم هاتفه للبيع بالأجل', error: true);
+        return null;
+      }
+      return (d: disc, paidV: paidV);
+    }
+
+    // [fn] بتتنادى بعد تجهيز البيانات؛ ولو كانت تسجيل فعلي بنفضّي الخانات بعدها
+    void run(void Function(double, int?, String, String, double?, String, String) fn, {bool reset = false}) {
+      final a = args();
+      if (a == null) return;
+      final id = _customerId;
+      final name = id == null ? _name.text.trim() : '';
+      final phone = id == null ? _phone.text.trim() : '';
+      final pm = _payMethod, nt = _note.text;
+      if (reset) setState(_clearForm);
+      fn(a.d, id, name, phone, a.paidV, pm, nt);
+    }
+
     // كل المحتوى في قائمة واحدة علشان يشتغل على الشاشات الصغيرة ومع ظهور الكيبورد
     return shell(
       ListView(
@@ -783,23 +847,104 @@ class _CartPanelState extends State<CartPanel> {
           for (final l in store.cart.toList())
             if (store.data.product(l.productId) case final Product p) _cartLine(l, p, border),
           const SizedBox(height: 8),
+          Autocomplete<Customer>(
+            textEditingController: _name,
+            focusNode: _nameFocus,
+            displayStringForOption: (c) => c.name,
+            optionsBuilder: (v) {
+              final q = v.text.trim().toLowerCase();
+              if (q.isEmpty) return const Iterable<Customer>.empty();
+              return store.data.customers.where((c) => c.name.toLowerCase().contains(q) || c.phone.contains(q)).take(20);
+            },
+            onSelected: (c) => setState(() {
+              _selectedCustomer = c;
+              _phone.text = c.phone;
+            }),
+            fieldViewBuilder: (context, controller, focusNode, onSubmit) => TextField(
+              controller: controller,
+              focusNode: focusNode,
+              textInputAction: TextInputAction.next,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: 'العميل',
+                hintText: 'اسم العميل أو الهاتف — لو جديد هيضاف تلقائي',
+                prefixIcon: Icon(Icons.person_search, size: 20),
+              ),
+            ),
+            optionsViewBuilder: (context, onSelected, options) => Align(
+              alignment: AlignmentDirectional.topStart,
+              child: Material(
+                elevation: 4,
+                borderRadius: BorderRadius.circular(10),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 230, maxWidth: 340),
+                  child: ListView(
+                    padding: EdgeInsets.zero,
+                    shrinkWrap: true,
+                    children: [
+                      for (final c in options)
+                        Builder(builder: (_) {
+                          final debt = store.data.customerDebt(c.id);
+                          return ListTile(
+                            dense: true,
+                            title: Text(c.name),
+                            subtitle: c.phone.isEmpty ? null : Text(c.phone),
+                            trailing: debt > 0.004
+                                ? Text(egp(debt), style: const TextStyle(color: Brand.gold700, fontWeight: FontWeight.w700))
+                                : null,
+                            onTap: () => onSelected(c),
+                          );
+                        }),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (custId != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                prevDebt > 0.004 ? 'عميل محدد — عليه دين سابق ${egp(prevDebt)}' : 'عميل محدد — مفيش عليه دين',
+                style: TextStyle(fontSize: 11.5, color: prevDebt > 0.004 ? Brand.gold700 : Colors.green.shade700),
+              ),
+            )
+          else if (_name.text.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('مفيش عميل بالاسم ده — هيضاف كعميل جديد',
+                  style: TextStyle(fontSize: 11.5, color: Theme.of(context).hintColor)),
+            ),
+          if (custId == null) ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(labelText: 'رقم الهاتف (اختياري)'),
+            ),
+          ],
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
-                child: TextField(
-                  controller: _name,
-                  textInputAction: TextInputAction.next,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(labelText: 'اسم العميل (اختياري)'),
+                child: DropdownButtonFormField<bool>(
+                  value: _credit,
+                  decoration: const InputDecoration(labelText: 'نوع البيع'),
+                  items: const [
+                    DropdownMenuItem(value: false, child: Text('كاش')),
+                    DropdownMenuItem(value: true, child: Text('آجل')),
+                  ],
+                  onChanged: (v) => setState(() => _credit = v ?? false),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: TextField(
-                  controller: _phone,
-                  keyboardType: TextInputType.phone,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(labelText: 'رقم الهاتف (اختياري)'),
+                child: DropdownButtonFormField<String>(
+                  value: _payMethod,
+                  decoration: const InputDecoration(labelText: 'طريقة الدفع'),
+                  items: [for (final m in _payMethods) DropdownMenuItem(value: m, child: Text(m))],
+                  onChanged: (v) => setState(() => _payMethod = v ?? _payMethods.first),
                 ),
               ),
             ],
@@ -824,12 +969,36 @@ class _CartPanelState extends State<CartPanel> {
                   controller: _paid,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(labelText: 'المبلغ المدفوع'),
+                  decoration: InputDecoration(
+                    labelText: 'المبلغ المدفوع',
+                    hintText: _credit ? 'فارغ = آجل بالكامل' : 'فارغ = دفع كامل',
+                  ),
                 ),
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _note,
+            minLines: 2,
+            maxLines: 3,
+            decoration: const InputDecoration(labelText: 'ملاحظة'),
+          ),
           const SizedBox(height: 12),
+          line('عدد الأصناف:', '${store.cart.length}', size: 13),
+          line('إجمالي الكمية:', num2(store.cart.fold<double>(0, (a, l) => a + l.quantity)), size: 13),
+          line('ديون سابقة:', egp(prevDebt), color: prevDebt > 0 ? Brand.gold700 : null, size: 13),
+          if (prevDebt > 0.004 && paidNow > net + 0.004)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                'الفايض عن قيمة الفاتورة (${egp(money((paidNow - net).clamp(0, prevDebt)))}) هيتحصّل تلقائي من الدين السابق.',
+                style: const TextStyle(fontSize: 11.5, color: Brand.gold700),
+              ),
+            ),
+          line('إجمالي قبل الخصم:', egp(store.cartTotal), size: 13),
+          line('إجمالي بعد الخصم:', egp(net), size: 13),
+          const SizedBox(height: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
@@ -841,110 +1010,64 @@ class _CartPanelState extends State<CartPanel> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'الإجمالي:',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: scheme.primary,
-                  ),
+                  'الإجمالي النهائي:',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: scheme.primary),
                 ),
                 Text(
-                  egp(net),
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    color: scheme.primary,
-                  ),
+                  egp(finalTotal),
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: scheme.primary),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 8),
-          if (paid != null)
+          if (paidNow > finalTotal + 0.004)
+            line('الباقي للعميل:', egp(money(paidNow - finalTotal)), color: Colors.green.shade700)
+          else
             line(
-              paid >= net ? 'الباقي للعميل:' : 'دين على العميل (أجل):',
-              egp(money((paid - net).abs())),
-              color: paid >= net ? Colors.green.shade700 : Brand.gold700,
+              'المتبقي على العميل:',
+              egp(remaining < 0 ? 0 : remaining),
+              color: remaining > 0.004 ? Brand.gold700 : Colors.green.shade700,
             ),
           if (store.user?.isManager ?? false)
             line(
               'الربح المتوقع:',
-              egp(money(store.cartProfit - (valid ? discount : 0))),
+              egp(money(store.cartProfit - disc)),
               color: Colors.green.shade700,
             ),
           const SizedBox(height: 12),
-          Builder(builder: (context) {
-            // بيجهّز بيانات الفاتورة، أو بيرجّع null (مع رسالة) لو فيه حاجة ناقصة
-            ({double d, String n, String ph, double? paidV})? args() {
-              final n = _name.text.trim(), ph = _phone.text.trim();
-              final paidV = parseNum(_paid.text);
-              // دفع أقل من الإجمالي = بيع بالأجل، ولازم نعرف العميل علشان الدين
-              if (paidV != null && paidV < net - 0.004 && n.isEmpty && ph.isEmpty) {
-                toast(context, 'ادخل اسم العميل أو رقم هاتفه للبيع بالأجل', error: true);
-                return null;
-              }
-              return (d: discount ?? 0.0, n: n, ph: ph, paidV: paidV);
-            }
-
-            void clear() {
-              _discount.clear();
-              _paid.clear();
-              _name.clear();
-              _phone.clear();
-            }
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-                  icon: const Icon(Icons.visibility_outlined, color: Brand.gold300),
-                  onPressed: valid
-                      ? () {
-                          final a = args();
-                          if (a != null) widget.onPreview(a.d, null, a.n, a.ph, a.paidV);
-                        }
-                      : null,
-                  label: const Text('معاينة الفاتورة', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                        icon: const Icon(Icons.print, size: 18),
-                        onPressed: valid
-                            ? () {
-                                final a = args();
-                                if (a == null) return;
-                                clear();
-                                widget.onCheckout(a.d, null, a.n, a.ph, a.paidV);
-                              }
-                            : null,
-                        label: const FittedBox(fit: BoxFit.scaleDown, child: Text('طباعة')),
-                      ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                icon: const Icon(Icons.visibility_outlined, color: Brand.gold300),
+                onPressed: valid ? () => run(widget.onPreview) : null,
+                label: const Text('معاينة الفاتورة', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                      icon: const Icon(Icons.print, size: 18),
+                      onPressed: valid ? () => run(widget.onCheckout, reset: true) : null,
+                      label: const FittedBox(fit: BoxFit.scaleDown, child: Text('طباعة')),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton(
-                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                        onPressed: valid
-                            ? () {
-                                final a = args();
-                                if (a == null) return;
-                                clear();
-                                widget.onSaveOnly(a.d, null, a.n, a.ph, a.paidV);
-                              }
-                            : null,
-                        child: const FittedBox(fit: BoxFit.scaleDown, child: Text('حفظ بدون طباعة')),
-                      ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                      onPressed: valid ? () => run(widget.onSaveOnly, reset: true) : null,
+                      child: const FittedBox(fit: BoxFit.scaleDown, child: Text('حفظ بدون طباعة')),
                     ),
-                  ],
-                ),
-              ],
-            );
-          }),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ],
       ),
     );

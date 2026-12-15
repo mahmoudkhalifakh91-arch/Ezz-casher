@@ -367,6 +367,9 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
             for (final p in d.supplierPayments.where((p) => p.supplierId == s.id)) {
               list.add(StatementEntry(p.date, 'دفعة للمورد', p.note, minus: p.amount));
             }
+            for (final a in d.supplierDebtAdds.where((a) => a.supplierId == s.id)) {
+              list.add(StatementEntry(a.date, 'دين مضاف', a.note, plus: a.amount));
+            }
             final open = d.suppliers.where((x) => x.id == s.id).firstOrNull?.openingBalance ?? 0;
             if (open.abs() > 0.004) {
               list.add(StatementEntry(
@@ -519,6 +522,24 @@ class _SupplierRowState extends State<_SupplierRow> {
     super.dispose();
   }
 
+  Future<void> _addDebt() async {
+    final s = widget.supplier;
+    final r = await askAmount(
+      context,
+      'إضافة دين للمورد ${s.name}',
+      label: 'مبلغ الدين',
+      noteLabel: 'السبب (مثلاً: مشتريات نسيت أسجل أجلها)',
+    );
+    if (r == null || !mounted) return;
+    guard(
+      context,
+      () => widget.store.mutate(
+        (d) => d.addSupplierDebt(s.id, r.amount, note: r.note, cashier: widget.store.user?.username ?? ''),
+      ),
+      'تم إضافة الدين',
+    );
+  }
+
   void _collect() {
     final v = parseNum(_pay.text);
     if (v == null) {
@@ -585,6 +606,13 @@ class _SupplierRowState extends State<_SupplierRow> {
                   ),
                   TextButton(onPressed: () => _pay.text = num2(bal), child: const Text('المبلغ كله')),
                 ],
+                if (widget.manager)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.red.shade700),
+                    onPressed: _addDebt,
+                    icon: const Icon(Icons.add_circle_outline, size: 18),
+                    label: const Text('إضافة دين'),
+                  ),
                 OutlinedButton.icon(
                   onPressed: widget.onStatement,
                   icon: const Icon(Icons.receipt_long, size: 18),

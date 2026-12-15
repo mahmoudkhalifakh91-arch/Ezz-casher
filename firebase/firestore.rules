@@ -150,6 +150,10 @@ service cloud.firestore {
         allow read, create, update: if managerOf(shopId);
         allow delete: if managerOf(shopId);
       }
+      match /supplierDebtAdds/{id} {
+        allow read, create, update: if managerOf(shopId);
+        allow delete: if managerOf(shopId);
+      }
       match /supplierPayments/{id} {
         allow read, create, update: if managerOf(shopId);
         allow delete: if managerOf(shopId);
