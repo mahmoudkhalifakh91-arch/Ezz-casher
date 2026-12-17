@@ -32,6 +32,9 @@ class _SalesDeskState extends State<SalesDesk> {
   Customer? _selectedCustomer;
   final _cashFocus = FocusNode();
   int? _productId;
+  // وحدة البيع المختارة للمنتج المحدد (معاملها) — بتتصفّر لما المنتج يتغير
+  double? _unitFactor;
+  int? _unitForProduct;
   bool _credit = false; // نوع البيع: كاش / آجل
   String _payMethod = _payMethods.first;
 
@@ -69,7 +72,11 @@ class _SalesDeskState extends State<SalesDesk> {
       toast(context, 'مفيش منتج بالاسم أو الكود ده', error: true);
       return;
     }
-    setState(() => _productId = hit.id);
+    setState(() {
+      _productId = hit.id;
+      _unitFactor = null;
+      _unitForProduct = null;
+    });
   }
 
   /// قارئ الباركود: الكود + Enter بيضيف المنتج على طول.
@@ -117,6 +124,16 @@ class _SalesDeskState extends State<SalesDesk> {
     });
   }
 
+  /// وحدة البيع المختارة للمنتج [p] (الافتراضي: العلبة لو فيه 3 وحدات، وإلا الوحدة الأساسية، زي نافذة الوحدات).
+  SellUnit _selectedUnit(Product p) {
+    final list = p.sellUnits;
+    if (_unitForProduct == p.id && _unitFactor != null) {
+      final u = list.where((x) => (x.factor - _unitFactor!).abs() < 0.0001).firstOrNull;
+      if (u != null) return u;
+    }
+    return list.length >= 3 ? list[1] : list[0];
+  }
+
   void _addSelected() {
     final p = _productId == null ? null : store.data.product(_productId!);
     if (p == null) {
@@ -128,7 +145,13 @@ class _SalesDeskState extends State<SalesDesk> {
       toast(context, 'ادخل كمية صحيحة', error: true);
       return;
     }
-    _addProduct(p, q);
+    if (p.hasUnits && !p.isBulk) {
+      // المنتج له أكتر من وحدة: بنضيف بالوحدة المختارة في الفورم (والكمية تقبل نص وربع: 0.5 قاروصة)
+      final unit = _selectedUnit(p);
+      if (!guard(context, () => store.addUnitLine(p, unit, q))) return;
+    } else {
+      _addProduct(p, q);
+    }
     _qty.text = '1';
     setState(() {});
   }
@@ -169,6 +192,8 @@ class _SalesDeskState extends State<SalesDesk> {
     _note.clear();
     _selectedCustomer = null;
     _productId = null;
+    _unitFactor = null;
+    _unitForProduct = null;
     _credit = false;
     _payMethod = _payMethods.first;
   }
@@ -441,9 +466,38 @@ class _SalesDeskState extends State<SalesDesk> {
               items: [
                 for (final p in products) DropdownMenuItem<int?>(value: p.id, child: Text('${p.name} (${p.stockShort})', overflow: TextOverflow.ellipsis)),
               ],
-              onChanged: (v) => setState(() => _productId = v),
+              onChanged: (v) => setState(() {
+                _productId = v;
+                _unitFactor = null;
+                _unitForProduct = null;
+              }),
             ),
           ),
+          Builder(builder: (context) {
+            final sp = _productId == null ? null : store.data.product(_productId!);
+            if (sp == null || !sp.hasUnits || sp.isBulk) return const SizedBox.shrink();
+            final sel = _selectedUnit(sp);
+            return _lbl(
+              'وحدة البيع',
+              _box<double>(
+                value: sel.factor,
+                items: [
+                  for (final u in sp.sellUnits.reversed)
+                    DropdownMenuItem<double>(
+                      value: u.factor,
+                      child: Text(
+                        u.isBase ? 'فرط (${u.name}) • ${egp(u.price)}' : '${u.name} (${num2(u.factor)} ${sp.unitName}) • ${egp(u.price)}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() {
+                  _unitForProduct = sp.id;
+                  _unitFactor = v;
+                }),
+              ),
+            );
+          }),
           _lbl(
             'الكمية',
             TextField(

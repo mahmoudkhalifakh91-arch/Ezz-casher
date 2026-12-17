@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'alerts.dart';
 import 'auth.dart';
 import 'config.dart';
+import 'core/format.dart' show num2;
 import 'core/models.dart';
 import 'core/pos_data.dart';
 import 'push.dart';
@@ -168,8 +169,8 @@ class PosStore extends ChangeNotifier implements SyncHost {
       cart.remove(l);
     } else {
       final q = money(quantity);
-      if (l.isWhole && q != q.roundToDouble()) {
-        throw PosException('الكمية لازم تكون رقم صحيح');
+      if (!l.quantityOk(q)) {
+        throw PosException(l.soldAs == soldPack ? 'الكمية دي مينفعش (لازم تطلع قطع كاملة)' : 'الكمية لازم تكون رقم صحيح');
       }
       final p = data.product(l.productId);
       if (p == null) {
@@ -217,7 +218,15 @@ class PosStore extends ChangeNotifier implements SyncHost {
   /// إضافة بند بوحدة بيع معيّنة من وحدات المنتج (قاروصة / علبة / سيجارة).
   /// [unit] معاملها 1 = الوحدة الأساسية.
   void addUnitLine(Product p, SellUnit unit, double qty) {
-    if (!qty.isFinite || qty <= 0 || qty != qty.roundToDouble()) throw PosException('ادخل كمية صحيحة (عدد صحيح)');
+    if (!qty.isFinite || qty <= 0) throw PosException('ادخل كمية صحيحة');
+    qty = money(qty);
+    // القطع بتتباع أعداد صحيحة، والعلبة/القاروصة تقبل نص وربع بشرط يطلع عدد قطع كامل
+    final use = qty * unit.factor;
+    if ((use - use.roundToDouble()).abs() > 0.000001) {
+      throw PosException(unit.isBase
+          ? 'ادخل كمية صحيحة (عدد صحيح)'
+          : 'الكمية دي مينفعش بـ${unit.name} (لازم تطلع قطع كاملة: ${num2(unit.factor)} ${p.unitName} في ال${unit.name})');
+    }
     _ensureStock(p, reservedStock(p.id) + qty * unit.factor);
     final soldAs = unit.isBase ? soldUnit : soldPack;
     final existing = cart
@@ -249,6 +258,10 @@ class PosStore extends ChangeNotifier implements SyncHost {
     final p = data.product(l.productId);
     if (p == null) return;
     final idx = cart.indexOf(l);
+    final useQ = l.quantity * unit.factor;
+    if ((useQ - useQ.roundToDouble()).abs() > 0.000001) {
+      throw PosException('الكمية ${num2(l.quantity)} مينفعش تتحول لـ${unit.name} (لازم تطلع قطع كاملة)');
+    }
     final reserved = reservedStock(p.id, exceptLine: l.id);
     _ensureStock(p, reserved + l.quantity * unit.factor);
     final soldAs = unit.isBase ? soldUnit : soldPack;

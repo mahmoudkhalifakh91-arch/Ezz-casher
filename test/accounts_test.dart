@@ -235,4 +235,21 @@ void main() {
     expect(back.supplierBalance(970), 300);
     expect(() => back.deleteSupplier(970), throwsA(isA<PosException>()));
   });
+
+  test('نص قاروصة مسموح لو طلع قطع كاملة، والقطعة الواحدة لازم عدد صحيح', () {
+    CartLine line(String soldAs, double factor) => CartLine(
+          id: 1,
+          productId: 1,
+          soldAs: soldAs,
+          quantity: 1,
+          unitPrice: 10,
+          unitCost: 5,
+          factor: factor,
+        );
+    expect(line(soldPack, 200).quantityOk(0.5), isTrue); // نص قاروصة = 100 سيجارة
+    expect(line(soldPack, 20).quantityOk(0.25), isTrue); // ربع علبة = 5 سجائر
+    expect(line(soldPack, 3).quantityOk(0.5), isFalse); // 1.5 قطعة مينفعش
+    expect(line(soldUnit, 1).quantityOk(0.5), isFalse); // نص سيجارة مينفعش
+    expect(line(soldUnit, 1).quantityOk(3), isTrue);
+  });
 }

@@ -508,7 +508,7 @@ class PosData {
       final it = old.items[k];
       final q = money(quantities[k]);
       if (q < 0) throw PosException('الكمية لا يمكن أن تكون سالبة');
-      if (it.isWhole && q != q.roundToDouble()) {
+      if (!it.quantityOk(q)) {
         throw PosException('الكمية لازم تكون رقم صحيح في "${it.name}"');
       }
       final factor = it.stockFactor;
@@ -930,7 +930,7 @@ class PosData {
       final q = money(quantities[k]);
       if (q < 0) throw PosException('الكمية لا يمكن أن تكون سالبة');
       if (q == 0) continue;
-      if (it.isWhole && q != q.roundToDouble()) {
+      if (!it.quantityOk(q)) {
         throw PosException('الكمية لازم تكون رقم صحيح في \"${it.name}\"');
       }
       final left = money(it.quantity - returnedQty(saleNumber, k));

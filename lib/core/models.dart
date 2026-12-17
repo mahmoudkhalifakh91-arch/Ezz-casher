@@ -297,6 +297,16 @@ class CartLine {
   /// الكمية لازم تكون عدد صحيح (قطع، شكاير، علب...) مش كيلو أو متر.
   bool get isWhole => soldAs == soldUnit || soldAs == soldBag || soldAs == soldPack;
 
+  /// الكمية [q] مسموحة؟ القطع والشكاير لازم أعداد صحيحة، والعلبة/القاروصة تقبل كسور
+  /// (نص قاروصة مثلاً) بشرط إن اللي هيتخصم من المخزن (الكمية × المعامل) يطلع عدد صحيح (قطع كاملة).
+  bool quantityOk(double q) {
+    if (soldAs == soldPack) {
+      final use = q * stockFactor;
+      return (use - use.roundToDouble()).abs() < 0.000001;
+    }
+    return !isWhole || q == q.roundToDouble();
+  }
+
   /// اللي هيتخصم من المخزن (بوحدة التخزين).
   double get stockUse => quantity * stockFactor;
 
@@ -332,6 +342,16 @@ class SaleItem {
   double get lineTotal => money(sellPrice * quantity);
   double get stockFactor => soldAs == soldBag ? bagWeightKg : (soldAs == soldPack ? (factor > 0 ? factor : 1) : 1);
   bool get isWhole => soldAs == soldUnit || soldAs == soldBag || soldAs == soldPack;
+
+  /// الكمية [q] مسموحة؟ القطع والشكاير لازم أعداد صحيحة، والعلبة/القاروصة تقبل كسور
+  /// (نص قاروصة مثلاً) بشرط إن اللي هيتخصم من المخزن (الكمية × المعامل) يطلع عدد صحيح (قطع كاملة).
+  bool quantityOk(double q) {
+    if (soldAs == soldPack) {
+      final use = q * stockFactor;
+      return (use - use.roundToDouble()).abs() < 0.000001;
+    }
+    return !isWhole || q == q.roundToDouble();
+  }
   double get stockUse => quantity * stockFactor;
 
   SaleItem withQuantity(double q) => SaleItem(
