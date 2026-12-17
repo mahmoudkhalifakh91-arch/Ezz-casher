@@ -56,6 +56,12 @@ class SyncCard extends StatelessWidget {
                       icon: const Icon(Icons.cloud_download),
                       label: const Text('سحب كل البيانات من السيرفر'),
                     ),
+                  if (sync.enabled && (store.user?.isManager ?? false))
+                    OutlinedButton.icon(
+                      onPressed: sync.busy ? null : () => _pushMissing(context, sync),
+                      icon: const Icon(Icons.cloud_upload),
+                      label: const Text('رفع الناقص للسيرفر'),
+                    ),
                   if (sync.conflict)
                     FilledButton.icon(
                       onPressed: () => showConflictDialog(context, store),
@@ -129,6 +135,25 @@ class SyncCard extends StatelessWidget {
           ),
       ],
     );
+  }
+
+  Future<void> _pushMissing(BuildContext context, SyncEngine sync) async {
+    final go = await confirm(
+      context,
+      'هيرفع للسيرفر الأصناف والفواتير والعملاء الناقصين بس، من غير تكرار: اللي ليه نسخة بنفس الباركود أو الهاتف أو الاسم، واللي اتمسح قبل كده، بيتخطّى. اعمل ده من الجهاز اللي بياناته كاملة. تكمل؟',
+    );
+    if (!go || !context.mounted) return;
+    try {
+      final r = await sync.pushMissingToServer();
+      if (context.mounted) {
+        final skip = r.skipped > 0 ? ' (اتخطّينا ${r.skipped} لأن ليهم نسخة بنفس الاسم/الباركود على السيرفر)' : '';
+        toast(context, r.pushed == 0 ? 'السيرفر مش ناقصه حاجة من الجهاز ده$skip' : 'تم رفع ${r.pushed} مستند للسيرفر$skip');
+      }
+    } on PosException catch (e) {
+      if (context.mounted) toast(context, e.message, error: true);
+    } catch (_) {
+      if (context.mounted) toast(context, 'تعذّر الرفع. راجع النت وحاول تاني', error: true);
+    }
   }
 
   Future<void> _resync(BuildContext context, SyncEngine sync) async {

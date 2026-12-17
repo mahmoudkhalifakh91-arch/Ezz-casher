@@ -61,6 +61,8 @@ class SyncEngine extends ChangeNotifier {
   Timer? _timer;
   Timer? _debounce;
   bool _busy = false;
+  int _applyFailures = 0; // مستندات وصلت من السيرفر وفشل تطبيقها على الجهاز ده (بتتعرض في الفحص)
+  final List<String> _applyFailLog = []; // آخر الأخطاء (المسار + سبب الفشل) للفحص
   bool _again = false;
   bool _started = false;
   bool _conflict = false;
@@ -549,6 +551,9 @@ class SyncEngine extends ChangeNotifier {
         return true;
       }
       if (c.name == 'products') {
+        // مستند صنف ناقص (من غير اسم): بيحصل لو اتسجل تغيير مخزون لصنف عمره ما اترفع. نتجاهله
+        // بدل ما يبوّظ باقي الأصناف، والمدير يرفع الصنف الكامل بزر «رفع الناقص للسيرفر».
+        if (f['name'] is! String || (f['name'] as String).isEmpty) return false;
         // المخزون على السيرفر + اللي لسه مترفعش من عندنا
         final stock = _round3(((f['stock'] as num?)?.toDouble() ?? 0) + (_pendingStockMap[id] ?? 0));
         f['stock'] = stock;
@@ -563,7 +568,11 @@ class SyncEngine extends ChangeNotifier {
       }
       c.upsert(data, f);
       return true;
-    } catch (_) {
+    } catch (e) {
+      _applyFailures++;
+      if (_applyFailLog.length >= 8) _applyFailLog.removeAt(0);
+      final msg = '$e'.replaceAll('\n', ' ');
+      _applyFailLog.add('$rel: ${msg.length > 90 ? msg.substring(0, 90) : msg}');
       return false;
     }
   }
@@ -855,6 +864,8 @@ class SyncEngine extends ChangeNotifier {
       _outbox = [];
       _rejected = [];
       _seen = [];
+      _applyFailures = 0;
+      _applyFailLog.clear();
       _persist();
       _host.remoteApplied();
       lastOk = DateTime.now();
@@ -973,8 +984,156 @@ class SyncEngine extends ChangeNotifier {
       ok('المزامنة مفعّلة. حرف الجهاز: $letter');
       info('عمليات مستنية الرفع: $pending | مرفوضة: $rejectedCount');
       if (lastError != null) bad(lastError!);
+      if (_applyFailures > 0) {
+        bad('فيه $_applyFailures مستند وصل من السيرفر ومقدرش الجهاز يطبّقه (غالباً نسخة التطبيق قديمة). حدّث التطبيق واعمل سحب كامل');
+        for (final l in _applyFailLog) {
+          out.add('     - $l');
+        }
+      }
+      await _compareCounts(shop, out);
     }
     return out;
+  }
+
+  /// أرقام المستندات (اسم المستند) الموجودة على السيرفر لمجموعة، من غير المحذوفة.
+  Future<({Set<int> ids, int junk, Set<int> deleted})> _listIds(String shop, String coll) async {
+    final out = <int>{};
+    final gone = <int>{};
+    var junk = 0;
+    final isProducts = coll == 'products';
+    String? token;
+    do {
+      final q = 'pageSize=300&mask.fieldPaths=deleted${isProducts ? '&mask.fieldPaths=name' : ''}'
+          '${token == null ? '' : '&pageToken=${Uri.encodeQueryComponent(token)}'}';
+      final r = await _auth.fsRequest('GET', '/shops/$shop/$coll?$q');
+      if (r is! Map) break;
+      for (final doc in (r['documents'] as List? ?? const [])) {
+        final m = doc as Map;
+        final f = decodeFields((m['fields'] as Map?) ?? const {});
+        final id = int.tryParse('${m['name']}'.split('/').last);
+        if (id == null) continue;
+        if (f['deleted'] == true) {
+          gone.add(id); // اتمسح عمداً، مينفعش نرجّعه
+          continue;
+        }
+        if (isProducts && (f['name'] is! String || (f['name'] as String).isEmpty)) {
+          junk++; // مستند صنف ناقص (من غير اسم)
+          continue;
+        }
+        out.add(id);
+      }
+      token = r['nextPageToken'] as String?;
+    } while (token != null);
+    return (ids: out, junk: junk, deleted: gone);
+  }
+
+  static String _norm(Object? v) => '$v'.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+  /// مفتاح التطابق بالمعنى (مش بالرقم) لصنف/عميل/مورد: الباركود أو الهاتف لو موجود، وإلا الاسم.
+  String? _dupKey(String coll, Map<String, dynamic> j) {
+    switch (coll) {
+      case 'products':
+        final b = _norm(j['barcode']);
+        return b.isNotEmpty ? 'b:$b' : 'n:${_norm(j['name'])}';
+      case 'customers':
+        final ph = _norm(j['phone']);
+        return ph.isNotEmpty ? 'p:$ph' : 'n:${_norm(j['name'])}';
+      case 'suppliers':
+        return 'n:${_norm(j['name'])}';
+    }
+    return null; // الفواتير والحركات: الرقم فريد بحرف الجهاز، مفيش تكرار بالمعنى
+  }
+
+  /// للمدير: بيرفع للسيرفر أي حاجة موجودة على الجهاز ومش موجودة (أو ناقصة) على السيرفر.
+  /// من غير تكرار: بيتخطى اللي اتمسح عمداً، واللي ليه نسخة بنفس الباركود/الهاتف/الاسم على السيرفر.
+  /// بيرجّع (اترفع، اتخطّى كمكرر).
+  Future<({int pushed, int skipped})> pushMissingToServer() async {
+    if (!enabled) return (pushed: 0, skipped: 0);
+    if (!_isManager) throw PosException('المدير بس يقدر يرفع الناقص للسيرفر');
+    if (_busy) throw PosException('المزامنة شغالة، استنى لحظة');
+    _busy = true;
+    notifyListeners();
+    try {
+      await _push(); // الأول اللي في الطابور
+      final d = _host.data;
+      final changes = <SyncChange>[];
+      var skipped = 0;
+      for (final c in syncCollections) {
+        if (c.name == 'logs' || c.name == 'shifts') continue;
+        final listed = await _listIds(_shop!, c.name);
+        // مفاتيح التطابق للي على السيرفر فعلاً (للأصناف/العملاء/الموردين)
+        final serverKeys = <String>{};
+        if (_dupKey(c.name, const {}) != null) {
+          for (final j in await _listAll(_shop!, c.name)) {
+            final k = _dupKey(c.name, j);
+            if (k != null && k != 'n:') serverKeys.add(k);
+          }
+        }
+        for (final e in c.entities(d)) {
+          final id = c.idOf(e);
+          if (listed.ids.contains(id)) continue;
+          if (listed.deleted.contains(id)) continue; // اتمسح من السيرفر عمداً
+          final json = c.toJson(e);
+          final k = _dupKey(c.name, json);
+          if (k != null && k != 'n:' && serverKeys.contains(k)) {
+            skipped++; // ليه نسخة بنفس الباركود/الهاتف/الاسم
+            continue;
+          }
+          if (k != null && k != 'n:') serverKeys.add(k); // علشان مانرفعش نسختين من الجهاز نفسه
+          changes.add(SyncChange(c, id, ChangeKind.create, json: json));
+        }
+      }
+      if (changes.isEmpty) return (pushed: 0, skipped: skipped);
+      for (final b in _buildBatches(changes, null)) {
+        await _commit(b);
+      }
+      lastOk = DateTime.now();
+      lastError = null;
+      return (pushed: changes.length, skipped: skipped);
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  /// مقارنة عدد كل نوع بيانات على الجهاز بالسيرفر، علشان نكشف أي جهاز ناقصه أو زايدة عنده حاجة.
+  Future<void> _compareCounts(String shop, List<String> out) async {
+    const labels = {
+      'products': 'الأصناف',
+      'customers': 'العملاء',
+      'sales': 'الفواتير',
+      'payments': 'دفعات العملاء',
+      'debtAdds': 'ديون العملاء المضافة',
+      'expenses': 'المصروفات',
+      'returns': 'المرتجعات',
+      'purchases': 'المشتريات',
+      'suppliers': 'الموردين',
+      'supplierPayments': 'دفعات الموردين',
+      'supplierDebtAdds': 'ديون الموردين المضافة',
+    };
+    var diffs = 0;
+    try {
+      for (final c in syncCollections) {
+        final label = labels[c.name];
+        if (label == null) continue; // logs/shifts بتتقص محلياً فمش مقارنة عادلة
+        if ((c.managerOnly || c.managerRead) && !_isManager) continue;
+        final listed = await _listIds(shop, c.name);
+        final serverIds = listed.ids;
+        if (listed.junk > 0) out.add('❌ ${labels[c.name]}: فيه ${listed.junk} مستند ناقص على السيرفر (من غير اسم). اضغط «رفع الناقص للسيرفر» من الجهاز اللي فيه الأصناف كاملة');
+        final localIds = {for (final e in c.entities(_host.data)) c.idOf(e)};
+        final missingLocal = serverIds.difference(localIds).length; // على السيرفر ومش عندنا
+        final extraLocal = localIds.difference(serverIds).length; // عندنا ومش على السيرفر
+        if (missingLocal == 0 && extraLocal == 0) continue;
+        diffs++;
+        out.add('❌ $label: الجهاز ${localIds.length} | السيرفر ${serverIds.length}'
+            '${missingLocal > 0 ? ' (ناقص عندنا $missingLocal)' : ''}'
+            '${extraLocal > 0 ? ' (زايد عندنا $extraLocal ${extraLocal <= pending ? 'غالباً لسه مترفعش' : 'مش على السيرفر'})' : ''}');
+      }
+      if (diffs == 0) out.add('✅ الأعداد على الجهاز مطابقة للسيرفر');
+      else out.add('ℹ️ لو الفرق مستمر اضغط \"سحب كل البيانات من السيرفر\" من كارت المزامنة');
+    } catch (_) {
+      out.add('ℹ️ تعذّرت مقارنة الأعداد مع السيرفر');
+    }
   }
 
   /// مسح كل بيانات المحل من السيرفر (للمدير بس): الأصناف والفواتير والعملاء... وعلامات العمليات.
