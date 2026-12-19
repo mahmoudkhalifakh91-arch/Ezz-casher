@@ -37,6 +37,13 @@ class FsException implements Exception {
   String toString() => 'FsException($status, $code, $message)';
 }
 
+/// Firebase وقّف المحاولات مؤقتاً (429) بسبب كثرة الطلبات/المحاولات.
+bool isFirebaseRateLimit(int status, String code) =>
+    status == 429 ||
+    code == 'HTTP_429' ||
+    code == 'TOO_MANY_ATTEMPTS_TRY_LATER' ||
+    code == 'RESOURCE_EXHAUSTED';
+
 /// مفيش اتصال بالإنترنت.
 class _Offline implements Exception {
   const _Offline();
@@ -429,7 +436,7 @@ class AuthService {
       case 'WEAK_PASSWORD':
         return PosException('كلمة المرور 6 حروف على الأقل');
       case 'OPERATION_NOT_ALLOWED':
-        return PosException('فعّل Email/Password من Firebase > Authentication');
+        return PosException('تعذّر إنشاء الحساب. كلم مسؤول النظام');
       case 'TOO_MANY_ATTEMPTS_TRY_LATER':
         return PosException('محاولات كتير، جرّب بعد شوية');
       default:
@@ -500,7 +507,7 @@ class AuthService {
     } on _FbError catch (e) {
       if (e.status == 403) {
         throw PosException(
-          'مش مسموح. تأكد إنك مدير وإنك نشرت firestore.rules الجديدة (Rules > Publish)',
+          'مش مسموح بتنفيذ العملية دي',
         );
       }
       if (e.status == 404) throw PosException('المستخدم مش موجود');
@@ -551,7 +558,7 @@ class AuthService {
         case 'TOO_MANY_ATTEMPTS_TRY_LATER':
           throw PosException('محاولات كتير، جرّب بعد شوية');
         default:
-          throw PosException('تعذّر إرسال الرابط (${e.code})');
+          throw PosException(isFirebaseRateLimit(e.status, e.code) ? 'محاولات كتير، استنى 15-30 دقيقة وجرّب تاني' : 'تعذّر إرسال الرابط مؤقتاً. جرّب بعد شوية');
       }
     } on _Offline {
       throw PosException('تعذّر الاتصال بالإنترنت');
@@ -596,7 +603,7 @@ class AuthService {
         case 'WEAK_PASSWORD':
           throw PosException('كلمة المرور الجديدة 6 حروف على الأقل');
         default:
-          throw PosException('تعذّر تغيير كلمة المرور (${e.code})');
+          throw PosException(isFirebaseRateLimit(e.status, e.code) ? 'محاولات كتير، استنى 15-30 دقيقة وجرّب تاني' : 'تعذّر تغيير كلمة المرور مؤقتاً. جرّب بعد شوية');
       }
     } on _Offline {
       throw PosException('تعذّر الاتصال بالإنترنت');
@@ -738,6 +745,28 @@ class AuthService {
       rethrow;
     } on _FbError catch (e) {
       final stored = _session != null; // الدخول نجح لكن قراءة الصف فشلت
+      if (isFirebaseRateLimit(e.status, e.code)) {
+        // لو كلمة المرور اتأكدت وقراءة الصف بس اتوقفت، كمّل بالصف المحفوظ.
+        final cached = _cachedProfile;
+        if (stored &&
+            cached != null &&
+            cached['uid'] == _session!.uid &&
+            cached['active'] == true) {
+          await _prefs.setString(_profileKey, jsonEncode(cached));
+          await _cacheCred(email, password, cached);
+          return _toUser(cached);
+        }
+        // ولو الدخول نفسه اتوقف مؤقتاً، ادخل بالنسخة المحلية لو الجهاز
+        // ده سجّل دخول بنجاح قبل كده وكلمة المرور مطابقة.
+        try {
+          return await _offlineSignIn(email, password);
+        } on PosException {
+          if (stored) await signOut();
+          throw PosException(
+            'تسجيل الدخول متوقف مؤقتاً بسبب كثرة المحاولات. استنى 15-30 دقيقة من غير ما تكرر المحاولة، أو ادخل من جهاز مسجل دخول بالفعل',
+          );
+        }
+      }
       if (stored) await signOut();
       if (e.code == 'INVALID_LOGIN_CREDENTIALS' ||
           e.code == 'INVALID_PASSWORD' ||
@@ -758,18 +787,18 @@ class AuthService {
           throw PosException('محاولات كتير، جرّب بعد شوية');
         case 'OPERATION_NOT_ALLOWED':
           throw PosException(
-            'فعّل Email/Password من Firebase > Authentication',
+            'تعذّر تسجيل الدخول. كلم مسؤول النظام',
           );
         case 'API_KEY_INVALID':
-          throw PosException('مفتاح Firebase غلط في lib/config.dart');
+          throw PosException('تعذّر تسجيل الدخول. كلم مسؤول النظام');
         case 'KEY_RESTRICTED':
           throw PosException(
-            'مفتاح Firebase مقيّد. استخدم Web API Key بدون قيود تطبيقات',
+            'تعذّر تسجيل الدخول. كلم مسؤول النظام',
           );
         case 'HTTP_403':
           throw PosException('الحساب مش مربوط بمحل، كلم المدير');
         default:
-          throw PosException('تعذّر تسجيل الدخول (${e.code})');
+          throw PosException('تعذّر تسجيل الدخول مؤقتاً. جرّب بعد شوية');
       }
     } on _NoSession {
       throw PosException('تعذّر تسجيل الدخول');

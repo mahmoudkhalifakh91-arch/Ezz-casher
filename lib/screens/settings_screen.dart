@@ -179,7 +179,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
           ],
         ),
-        const SectionTitle('المزامنة مع Firebase'),
+        const SectionTitle('المزامنة'),
         SyncCard(store: store),
         const SectionTitle('تنبيهات المخزون'),
         _AlertSettings(store: store),
