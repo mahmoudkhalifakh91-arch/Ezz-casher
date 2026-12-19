@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:khalifa_pos/core/device_ids.dart';
+import 'package:khalifa_pos/core/global_ids.dart';
 import 'package:khalifa_pos/core/firestore_codec.dart';
 import 'package:khalifa_pos/core/models.dart';
 import 'package:khalifa_pos/core/pos_data.dart';
@@ -18,18 +18,31 @@ CartLine unitLine(PosData d, int productId, double qty) {
 }
 
 void main() {
-  group('أرقام الأجهزة', () {
-    test('الفواتير القديمة بتتعرض زي ما هي والجديدة بحرف الجهاز', () {
+  group('المعرّفات العالمية من غير حروف أجهزة', () {
+    test('الفواتير القديمة بتتعرض زي ما هي والجديدة أرقام مجمعة من غير حرف', () {
       expect(invoiceLabel(1050), '1050');
       expect(invoiceLabel(invoiceStart(1)), 'A-1001');
       expect(invoiceLabel(invoiceStart(2) + 4), 'B-1005');
+      expect(invoiceLabel(1234567890123456), '1234-5678-9012-3456');
     });
 
-    test('الحروف والأرقام', () {
-      expect(deviceNoOfLetter('a'), 1);
-      expect(deviceNoOfLetter('C'), 3);
-      expect(deviceNoOfLetter('?'), 0);
-      expect(deviceNoOfLetter('AB'), 0);
+    test('أي عدد نسخ يقدر يولد أرقام فريدة وآمنة للويب', () {
+      final ids = List.generate(10000, (_) => newGlobalId()).toSet();
+      expect(ids, hasLength(10000));
+      expect(ids.every(isGlobalId), isTrue);
+      expect(ids.every((id) => id < globalIdMaxExclusive), isTrue);
+    });
+
+    test('معاينة الفاتورة وحفظها بيستخدموا نفس الرقم العالمي', () {
+      final d = PosData.sample();
+      final preview = d.previewSale([unitLine(d, 1, 1)]);
+      final sale = d.completeSale([unitLine(d, 1, 1)]);
+      expect(sale.number, preview.number);
+      expect(isGlobalId(sale.number), isTrue);
+      expect(d.previewInvoiceNumber, isNot(sale.number));
+    });
+
+    test('النطاقات القديمة لسه مفهومة للتوافق بس', () {
       expect(deviceNoOfId(5), 0);
       expect(deviceNoOfId(idBase(2) + 7), 2);
       expect(deviceNoOfInvoice(invoiceStart(3)), 3);

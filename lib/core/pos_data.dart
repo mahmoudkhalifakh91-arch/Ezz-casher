@@ -1,5 +1,6 @@
 /// منطق الكاشير كله هنا (مخزون / بيع / فواتير / مشتريات).
 /// كل عملية بتتأكد من البيانات الأول وبعدين تعدّل.
+import 'global_ids.dart';
 import 'models.dart';
 
 class PosException implements Exception {
@@ -25,8 +26,13 @@ class PosData {
   List<SaleReturn> returns;
   List<Shift> shifts;
   List<LogEntry> logs; // الأحدث أولاً
+  /// عدّادات قديمة محفوظة للتوافق مع النسخ الاحتياطية بس.
+  /// الأرقام الجديدة عالمية وعشوائية، فمش مربوطة بجهاز ولا بعدّاد محلي.
   int nextId;
   int nextInvoice;
+
+  final int Function() _idGenerator;
+  int? _pendingInvoiceNumber;
 
   /// اسم المستخدم الحالي (بيتحدد من store) علشان سجل النشاط.
   String actor = '';
@@ -52,7 +58,9 @@ class PosData {
     List<LogEntry>? logs,
     this.nextId = 1000,
     this.nextInvoice = 1001,
-  })  : products = products ?? [],
+    int Function()? idGenerator,
+  })  : _idGenerator = idGenerator ?? newGlobalId,
+        products = products ?? [],
         payments = payments ?? [],
         debtAdds = debtAdds ?? [],
         suppliers = suppliers ?? [],
@@ -207,7 +215,11 @@ class PosData {
     return n;
   }
 
-  int newId() => nextId++;
+  /// معرّف عالمي جديد: ينفع يتولّد على أي عدد أجهزة/متصفحات في نفس اللحظة.
+  int newId() => _idGenerator();
+
+  /// رقم الفاتورة اللي هيتستخدم في البيع الجاي. المعاينة والحفظ بيستخدموا نفس الرقم.
+  int get previewInvoiceNumber => _pendingInvoiceNumber ??= newId();
 
   /// تسجيل نشاط (آخر 500 عملية بس).
   void addLog(String action, [String details = '']) {
@@ -369,7 +381,7 @@ class PosData {
       overpayApplied = overpaid > priorDebt ? priorDebt : overpaid;
     }
     return Sale(
-      number: nextInvoice,
+      number: previewInvoiceNumber,
       date: DateTime.now(),
       items: items,
       discount: money(discount),
@@ -436,8 +448,10 @@ class PosData {
       final priorDebt = customerDebt(found.id);
       overpayApplied = overpaid > priorDebt ? priorDebt : overpaid;
     }
+    final invoiceNumber = previewInvoiceNumber;
+    _pendingInvoiceNumber = null;
     final sale = Sale(
-      number: nextInvoice++,
+      number: invoiceNumber,
       date: now ?? DateTime.now(),
       items: items,
       discount: money(discount),
@@ -454,7 +468,7 @@ class PosData {
       _adjustStock(it.productId, -it.stockUse);
     }
     sales.insert(0, sale);
-    if (sale.isCredit) addLog('بيع بالأجل', 'فاتورة ${sale.number} - ${sale.customerName} - الباقي ${sale.due}');
+    if (sale.isCredit) addLog('بيع بالأجل', 'فاتورة ${invoiceLabel(sale.number)} - ${sale.customerName} - الباقي ${sale.due}');
     if (overpayApplied > 0.004 && found != null) {
       payments.insert(
         0,
@@ -463,11 +477,11 @@ class PosData {
           customerId: found.id,
           amount: money(overpayApplied),
           date: sale.date,
-          note: 'فائض سداد تلقائي من فاتورة ${sale.number}',
+          note: 'فائض سداد تلقائي من فاتورة ${invoiceLabel(sale.number)}',
           cashier: cashier,
         ),
       );
-      addLog('تحصيل فائض سداد تلقائي', '${found.name}: ${money(overpayApplied)} (فاتورة ${sale.number})');
+      addLog('تحصيل فائض سداد تلقائي', '${found.name}: ${money(overpayApplied)} (فاتورة ${invoiceLabel(sale.number)})');
     }
     return sale;
   }
@@ -479,7 +493,7 @@ class PosData {
     if (i < 0) throw PosException('الفاتورة غير موجودة');
     if (returns.any((r) => r.saleNumber == number)) throw PosException('الفاتورة عليها مرتجعات، لا يمكن تعديلها');
     sales[i] = sales[i].withEditOpen(true, by: actor);
-    addLog('فتح تعديل فاتورة', 'فاتورة $number');
+    addLog('فتح تعديل فاتورة', 'فاتورة ${invoiceLabel(number)}');
   }
 
   /// المدير بس: يقفل التعديل اللي كان فاتحه على الفاتورة.
@@ -488,7 +502,7 @@ class PosData {
     final i = sales.indexWhere((s) => s.number == number);
     if (i < 0) return;
     sales[i] = sales[i].withEditOpen(false);
-    addLog('قفل تعديل فاتورة', 'فاتورة $number');
+    addLog('قفل تعديل فاتورة', 'فاتورة ${invoiceLabel(number)}');
   }
 
   /// [quantities] بنفس ترتيب بنود الفاتورة، و 0 معناها حذف البند.
@@ -543,7 +557,7 @@ class PosData {
     ); // editOpen بيرجع false: الإذن بيتستخدم مرة واحدة
     sales[i] = updated;
     final viaPermission = !actorIsManager ? ' (بإذن المدير ${old.editOpenBy})' : '';
-    addLog('تعديل فاتورة', 'فاتورة ${old.number}: ${old.total} → ${updated.total}$viaPermission');
+    addLog('تعديل فاتورة', 'فاتورة ${invoiceLabel(old.number)}: ${old.total} → ${updated.total}$viaPermission');
     return updated;
   }
 
@@ -582,8 +596,8 @@ class PosData {
     addLog(
       related.isEmpty ? 'حذف فاتورة' : 'حذف فاتورة مع مرتجعاتها',
       related.isEmpty
-          ? 'فاتورة ${gone.number} بقيمة ${gone.total} - $who'
-          : 'فاتورة ${gone.number} بقيمة ${gone.total} - $who | مرتجعات اتحذفت معاها: ${related.length} بقيمة $refunded (رد نقدي $cashBack)',
+          ? 'فاتورة ${invoiceLabel(gone.number)} بقيمة ${gone.total} - $who'
+          : 'فاتورة ${invoiceLabel(gone.number)} بقيمة ${gone.total} - $who | مرتجعات اتحذفت معاها: ${related.length} بقيمة $refunded (رد نقدي $cashBack)',
     );
   }
 
@@ -976,7 +990,7 @@ class PosData {
       note: note.trim(),
     );
     returns.insert(0, r);
-    addLog('مرتجع', 'فاتورة $saleNumber بقيمة $refund');
+    addLog('مرتجع', 'فاتورة ${invoiceLabel(saleNumber)} بقيمة $refund');
     return r;
   }
 
@@ -1154,8 +1168,8 @@ class PosData {
       returns: list('returns', SaleReturn.fromJson),
       shifts: list('shifts', Shift.fromJson),
       logs: list('logs', LogEntry.fromJson),
-      nextId: (j['nextId'] as num).toInt(),
-      nextInvoice: (j['nextInvoice'] as num).toInt(),
+      nextId: (j['nextId'] as num?)?.toInt() ?? 1000,
+      nextInvoice: (j['nextInvoice'] as num?)?.toInt() ?? 1001,
     );
   }
 }

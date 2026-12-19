@@ -8,7 +8,7 @@ import '../invoice/invoice_preview.dart';
 import '../store.dart';
 import '../widgets.dart';
 import 'stock_alerts_screen.dart';
-import '../core/device_ids.dart';
+import '../core/global_ids.dart';
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key, required this.store});

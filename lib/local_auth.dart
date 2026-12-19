@@ -253,6 +253,16 @@ class LocalAuthService implements AuthService {
   // ---------- مش مستخدمين في الأوفلاين (المزامنة مقفولة) ----------
 
   @override
+  String? get cachedShopId => 'local';
+
+  @override
+  String? get cachedRole {
+    final u = _byId(_sessionId);
+    if (u == null) return null;
+    return _isManager(u) ? 'manager' : 'employee';
+  }
+
+  @override
   Future<String> syncShopId() async => 'local';
 
   @override

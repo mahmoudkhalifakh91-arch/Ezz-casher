@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'alerts.dart';
@@ -16,38 +17,85 @@ import 'core/pos_data.dart';
 import 'push.dart';
 import 'sync.dart';
 
-const _dataKey = 'khalifa_pos_data_v1';
+const _legacyDataKey = 'khalifa_pos_data_v1';
+const _dataKeyPrefix = 'khalifa_pos_data_v2_';
+const _legacyDataMigratedToKey = 'khalifa_pos_data_legacy_migrated_to';
 
-class PosStore extends ChangeNotifier implements SyncHost {
-  PosStore._(this._prefs, this.data, this.loadError);
+String _dataKeyForShop(String? shopId) =>
+    shopId == null || shopId.isEmpty ? _legacyDataKey : '$_dataKeyPrefix${Uri.encodeComponent(shopId)}';
 
-  /// تحميل البيانات المحفوظة (أو بيانات فاضية لو أول تشغيل).
-  static Future<PosStore> load({AuthService? auth}) async {
-    final prefs = await SharedPreferences.getInstance();
-    PosData data;
-    String? error;
-    final raw = prefs.getString(_dataKey);
-    if (raw == null) {
-      data = PosData.empty();
-    } else {
-      try {
-        data = PosData.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-      } catch (_) {
-        data = PosData.empty();
-        error = 'تعذّر قراءة البيانات المحفوظة، تم تحميل بيانات جديدة';
+class PosStore extends ChangeNotifier with WidgetsBindingObserver implements SyncHost {
+  PosStore._(this._prefs, this.data, this.loadError, this._dataShopId);
+
+  static ({PosData data, String? error}) _readData(SharedPreferences prefs, String? shopId) {
+    final key = _dataKeyForShop(shopId);
+    var raw = prefs.getString(key);
+    if (raw == null && key != _legacyDataKey) {
+      // ترحيل بيانات النسخ القديمة مرة واحدة بس، وللمحل اللي كانت مربوطة بيه.
+      final migratedTo = prefs.getString(_legacyDataMigratedToKey);
+      var legacyShopMatches = migratedTo == null || migratedTo == shopId;
+      if (legacyShopMatches && migratedTo == null) {
+        try {
+          final legacySync = prefs.getString('khalifa_sync_v1');
+          if (legacySync != null) {
+            final legacyShop = (jsonDecode(legacySync) as Map<String, dynamic>)['shop'];
+            if (legacyShop != null && legacyShop != shopId) legacyShopMatches = false;
+          }
+        } catch (_) {}
+      }
+      if (legacyShopMatches) {
+        raw = prefs.getString(_legacyDataKey);
+        if (raw != null) {
+          unawaited(prefs.setString(key, raw));
+          unawaited(prefs.setString(_legacyDataMigratedToKey, shopId!));
+        }
       }
     }
-    final store = PosStore._(prefs, data, error);
+    if (raw == null) return (data: PosData.empty(), error: null);
+    try {
+      return (data: PosData.fromJson(jsonDecode(raw) as Map<String, dynamic>), error: null);
+    } catch (_) {
+      return (data: PosData.empty(), error: 'تعذّر قراءة البيانات المحفوظة، تم تحميل بيانات جديدة');
+    }
+  }
+
+  /// تحميل بيانات المحل الحالي (أو بيانات فاضية لو أول تشغيل).
+  ///
+  /// البيانات المحلية منفصلة لكل shopId، ففتح حساب محل تاني على نفس الجهاز
+  /// أو المتصفح ما يخلطش بيانات المحلين ولا يرفع طابور محل تحت حساب محل تاني.
+  static Future<PosStore> load({AuthService? auth}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final shopId = auth?.cachedShopId;
+    final loaded = _readData(prefs, shopId);
+    final store = PosStore._(prefs, loaded.data, loaded.error, shopId);
     store.auth = auth;
+    WidgetsBinding.instance.addObserver(store);
     if (auth != null && !offlineMode) store.sync = SyncEngine(prefs, auth, store);
     // المستخدم المحفوظ من آخر دخول (بيشتغل من غير نت)، وبنراجعه مع السيرفر في الخلفية.
     store.user = auth?.restoreUser();
     if (store.user != null) {
-      unawaited(store._verifyUser());
       store.sync?.start();
+      unawaited(store._verifyUser());
     }
     store._startAlerts();
     return store;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && user != null) {
+      unawaited(sync?.syncNow(forcePull: true) ?? Future<void>.value());
+    }
+  }
+
+  Future<void> _switchDataShop(String? shopId) async {
+    if (shopId == _dataShopId) return;
+    await _save();
+    final loaded = _readData(_prefs, shopId);
+    data = loaded.data;
+    loadError = loaded.error;
+    _dataShopId = shopId;
+    cart.clear();
   }
 
   /// فحص التنبيهات كل دقيقة والتطبيق مفتوح.
@@ -66,7 +114,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
   /// حفظ البيانات في التخزين المحلي للمتصفح.
   Future<void> _save() async {
     try {
-      await _prefs.setString(_dataKey, jsonEncode(data.toJson()));
+      await _prefs.setString(_dataKeyForShop(_dataShopId), jsonEncode(data.toJson()));
       if (saveError != null) {
         saveError = null;
         notifyListeners();
@@ -78,6 +126,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
   }
 
   final SharedPreferences _prefs;
+  String? _dataShopId;
   late final AlertEngine alerts = AlertEngine(_prefs, canSend: () => false); // Push بعيد متوقف على Spark
   Timer? _alertTimer;
   @override
@@ -415,7 +464,9 @@ class PosStore extends ChangeNotifier implements SyncHost {
   Future<void> signIn(String identifier, String password) async {
     final a = auth;
     if (a == null) throw PosException('خدمة تسجيل الدخول غير متاحة');
+    sync?.stop();
     user = await a.signIn(identifier, password);
+    await _switchDataShop(a.cachedShopId);
     sync?.start();
     notifyListeners();
     _syncPush();
@@ -437,7 +488,16 @@ class PosStore extends ChangeNotifier implements SyncHost {
     if (r.revoked) {
       logout();
     } else if (r.user != null && user != null) {
+      final roleChanged = r.user!.isManager != user!.isManager;
+      final shopChanged = a.cachedShopId != _dataShopId;
+      if (roleChanged || shopChanged) sync?.stop();
       user = r.user;
+      if (shopChanged) await _switchDataShop(a.cachedShopId);
+      if (roleChanged || shopChanged) {
+        sync?.start();
+      } else {
+        unawaited(sync?.syncNow(forcePull: true) ?? Future<void>.value());
+      }
       notifyListeners();
     }
   }
@@ -485,9 +545,8 @@ class PosStore extends ChangeNotifier implements SyncHost {
       data = PosData.empty();
       s.afterLocalWipe(); // اللقطة بتبقى فاضية، فالنسخة المسترجعة بتتحسب كلها تغييرات جديدة
       data = parsed;
-      s.recoverCountersAfterRestore();
       _resetCart();
-      s.capture();
+      s.capture(forceSettings: true);
       notifyListeners();
       await _save();
       return;
@@ -520,7 +579,7 @@ class PosStore extends ChangeNotifier implements SyncHost {
       await _save();
       return;
     }
-    await _prefs.remove(_dataKey);
+    await _prefs.remove(_dataKeyForShop(_dataShopId));
     data = PosData.empty();
     _resetCart();
   }
