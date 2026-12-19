@@ -24,8 +24,58 @@ const _legacyDataMigratedToKey = 'khalifa_pos_data_legacy_migrated_to';
 String _dataKeyForShop(String? shopId) =>
     shopId == null || shopId.isEmpty ? _legacyDataKey : '$_dataKeyPrefix${Uri.encodeComponent(shopId)}';
 
+/// بيانات نموذج الفاتورة اللي مش في السلة: العميل ونوع البيع والخصم والدفع.
+/// محفوظة في الـ store علشان التنقل بين الشاشات أو فتح فاتورة للتعديل ما يضيّعش
+/// فاتورة جديدة لسه بتتكتب.
+class InvoiceDraft {
+  InvoiceDraft({
+    this.customerId,
+    this.customerName = '',
+    this.customerPhone = '',
+    this.credit = false,
+    this.discountText = '',
+    this.paidText = '',
+    this.paymentMethod = 'نقدي',
+    this.note = '',
+  });
+
+  int? customerId;
+  String customerName, customerPhone;
+  bool credit;
+  String discountText, paidText, paymentMethod, note;
+
+  InvoiceDraft copy() => InvoiceDraft(
+        customerId: customerId,
+        customerName: customerName,
+        customerPhone: customerPhone,
+        credit: credit,
+        discountText: discountText,
+        paidText: paidText,
+        paymentMethod: paymentMethod,
+        note: note,
+      );
+
+  void assign(InvoiceDraft other) {
+    customerId = other.customerId;
+    customerName = other.customerName;
+    customerPhone = other.customerPhone;
+    credit = other.credit;
+    discountText = other.discountText;
+    paidText = other.paidText;
+    paymentMethod = other.paymentMethod;
+    note = other.note;
+  }
+
+  void reset() => assign(InvoiceDraft());
+}
+
 class PosStore extends ChangeNotifier with WidgetsBindingObserver implements SyncHost {
   PosStore._(this._prefs, this.data, this.loadError, this._dataShopId);
+
+  /// نسخة اختبار من غير مؤقتات أو مزامنة أو تسجيل دخول.
+  PosStore.forTest(this._prefs, this.data, {this.user})
+      : loadError = null,
+        _dataShopId = null;
 
   static ({PosData data, String? error}) _readData(SharedPreferences prefs, String? shopId) {
     final key = _dataKeyForShop(shopId);
@@ -95,7 +145,7 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
     data = loaded.data;
     loadError = loaded.error;
     _dataShopId = shopId;
-    cart.clear();
+    _resetInvoiceFormState();
   }
 
   /// فحص التنبيهات كل دقيقة والتطبيق مفتوح.
@@ -162,10 +212,130 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
     return result;
   }
 
-  // ---------- السلة ----------
+  // ---------- السلة ونموذج الفاتورة ----------
   /// بنود السلة. كل بند = منتج + طريقة بيع، فنفس المنتج ممكن يظهر مرتين (شيكارة وكيلو).
   final List<CartLine> cart = [];
   int _lineSeq = 0;
+
+  /// بيانات العميل والدفع في نموذج الفاتورة الحالي.
+  final InvoiceDraft invoiceDraft = InvoiceDraft();
+
+  /// بيتغير لما النموذج يتبدل كله (فتح تعديل / إلغاء / حفظ)، فالشاشة تعيد بناء
+  /// خاناتها من [invoiceDraft]. الكتابة العادية ما بتغيّروش.
+  int invoiceDraftVersion = 0;
+
+  int? _editingSaleNumber;
+  Sale? _editingOriginal;
+  List<CartLine>? _preEditCart;
+  InvoiceDraft? _preEditDraft;
+
+  bool get isEditingSale => _editingSaleNumber != null;
+  int? get editingSaleNumber => _editingSaleNumber;
+  Sale? get editingSale => _editingOriginal;
+
+  void updateInvoiceDraft(InvoiceDraft draft) => invoiceDraft.assign(draft);
+
+  void _replaceInvoiceDraft(InvoiceDraft draft) {
+    invoiceDraft.assign(draft);
+    invoiceDraftVersion++;
+  }
+
+  void _resetInvoiceFormState() {
+    _editingSaleNumber = null;
+    _editingOriginal = null;
+    _preEditCart = null;
+    _preEditDraft = null;
+    cart.clear();
+    _replaceInvoiceDraft(InvoiceDraft());
+  }
+
+  /// كمية الفاتورة الأصلية لكل منتج أثناء التعديل. دي كانت اتخصمت من المخزون
+  /// وقت البيع، فهي متاحة لإعادة استخدامها في نفس الفاتورة.
+  Map<int, double> get _editingStockAllowance {
+    final allowance = <int, double>{};
+    for (final it in _editingOriginal?.items ?? const <SaleItem>[]) {
+      allowance[it.productId] = (allowance[it.productId] ?? 0) + it.stockUse;
+    }
+    return allowance;
+  }
+
+  double availableStockFor(int productId) =>
+      (data.product(productId)?.stock ?? 0) + (_editingStockAllowance[productId] ?? 0);
+
+  double customerDebtForForm(int customerId) =>
+      data.customerDebt(customerId, excludeSaleNumber: _editingSaleNumber);
+
+  /// فتح فاتورة موجودة كاملة في نموذج البيع للتعديل.
+  ///
+  /// لو فيه فاتورة جديدة لسه بتتكتب، بنحتفظ بسلة وبيانات نموذجها ونرجّعهم بعد
+  /// حفظ التعديل أو إلغائه، فالتعديل ما يضيّعش شغل الكاشير الحالي.
+  void beginEditSale(Sale sale) {
+    if (_editingSaleNumber == sale.number) return;
+    data.actor = user?.username ?? '';
+    data.actorIsManager = user?.isManager ?? false;
+    data.assertCanEditSale(sale.number);
+    final current = data.sales.firstWhere((s) => s.number == sale.number);
+    if (!isEditingSale) {
+      _preEditCart = [for (final l in cart) l.copy()];
+      _preEditDraft = invoiceDraft.copy();
+    }
+    _editingSaleNumber = current.number;
+    _editingOriginal = current;
+    cart
+      ..clear()
+      ..addAll([
+        for (final it in current.items)
+          CartLine(
+            id: ++_lineSeq,
+            productId: it.productId,
+            soldAs: it.soldAs,
+            quantity: it.quantity,
+            unitPrice: it.sellPrice,
+            unitCost: it.buyPrice,
+            bagWeightKg: it.bagWeightKg,
+            factor: it.factor,
+            unitLabel: it.unitLabel,
+            note: it.note,
+            productName: it.name,
+            partNo: it.partNo,
+            warrantyDays: it.warrantyDays,
+          ),
+      ]);
+    _replaceInvoiceDraft(
+      InvoiceDraft(
+        customerId: current.customerId,
+        customerName: current.customerName,
+        customerPhone: current.customerPhone,
+        credit: current.isCredit,
+        discountText: current.discount > 0 ? num2(current.discount) : '',
+        paidText: current.paidAmount == null ? '' : num2(current.paidAmount!),
+        paymentMethod: current.paymentMethod.isEmpty ? 'نقدي' : current.paymentMethod,
+        note: current.note,
+      ),
+    );
+    notifyListeners();
+  }
+
+  void _restorePreEditForm() {
+    final previousCart = _preEditCart ?? const <CartLine>[];
+    final previousDraft = _preEditDraft ?? InvoiceDraft();
+    _editingSaleNumber = null;
+    _editingOriginal = null;
+    _preEditCart = null;
+    _preEditDraft = null;
+    cart
+      ..clear()
+      ..addAll([for (final l in previousCart) l.copy()]);
+    _replaceInvoiceDraft(previousDraft);
+    _trimCart();
+  }
+
+  /// إلغاء تعديل الفاتورة ورجوع نموذج الفاتورة الجديدة زي ما كان.
+  void cancelEditSale() {
+    if (!isEditingSale) return;
+    _restorePreEditForm();
+    notifyListeners();
+  }
 
   CartLine? _lineById(int id) {
     for (final l in cart) {
@@ -180,18 +350,13 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
       .fold<double>(0, (a, l) => a + l.stockUse);
 
   void _ensureStock(Product p, double needed) {
-    if (needed > p.stock + 0.0001) throw PosException('الكمية غير كافية في المخزن');
+    if (needed > availableStockFor(p.id) + 0.0001) throw PosException('الكمية غير كافية في المخزن');
   }
 
   void _trimCart() {
     final left = <int, double>{};
     for (final l in cart.toList()) {
-      final p = data.product(l.productId);
-      if (p == null) {
-        cart.remove(l);
-        continue;
-      }
-      final remaining = left[p.id] ?? p.stock;
+      final remaining = left[l.productId] ?? availableStockFor(l.productId);
       if (remaining <= 0) {
         cart.remove(l);
         continue;
@@ -200,13 +365,13 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
         final q = l.stockFactor != 1
             ? (l.stockFactor > 0 ? (remaining / l.stockFactor + 0.0000001).floorToDouble() : 0.0)
             : money(remaining);
-        if (q <= 0) {
+        if (q <= 0 || !l.quantityOk(q)) {
           cart.remove(l);
           continue;
         }
         l.quantity = q;
       }
-      left[p.id] = money(remaining - l.stockUse);
+      left[l.productId] = money(remaining - l.stockUse);
     }
   }
 
@@ -221,14 +386,11 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
       if (!l.quantityOk(q)) {
         throw PosException(l.soldAs == soldPack ? 'الكمية دي مينفعش (لازم تطلع قطع كاملة)' : 'الكمية لازم تكون رقم صحيح');
       }
-      final p = data.product(l.productId);
-      if (p == null) {
-        cart.remove(l);
-      } else {
-        final use = q * l.stockFactor;
-        _ensureStock(p, reservedStock(p.id, exceptLine: l.id) + use);
-        l.quantity = q;
+      final use = q * l.stockFactor;
+      if (reservedStock(l.productId, exceptLine: l.id) + use > availableStockFor(l.productId) + 0.0001) {
+        throw PosException('الكمية غير كافية في المخزن');
       }
+      l.quantity = q;
     }
     notifyListeners();
   }
@@ -258,6 +420,10 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
           quantity: 1,
           unitPrice: p.sellPrice,
           unitCost: p.buyPrice,
+          unitLabel: p.labelFor(soldAs),
+          productName: p.name,
+          partNo: p.partNo,
+          warrantyDays: p.warrantyDays,
         ),
       );
     }
@@ -294,6 +460,9 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
           unitCost: unit.cost,
           factor: unit.isBase ? 1 : unit.factor,
           unitLabel: unit.name,
+          productName: p.name,
+          partNo: p.partNo,
+          warrantyDays: p.warrantyDays,
         ),
       );
     }
@@ -323,6 +492,10 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
       unitCost: unit.cost,
       factor: unit.isBase ? 1 : unit.factor,
       unitLabel: unit.name,
+      note: l.note,
+      productName: l.productName.isEmpty ? p.name : l.productName,
+      partNo: l.partNo,
+      warrantyDays: l.warrantyDays,
     );
     // لو فيه بند تاني بنفس الوحدة ندمجهم
     final other = cart.where((x) => x.id != l.id && x.productId == p.id && x.soldAs == soldAs && x.stockFactor == unit.factor && x.note.isEmpty).firstOrNull;
@@ -360,7 +533,11 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
           unitPrice: unitPrice ?? (bag ? p.bagPrice : p.sellPrice),
           unitCost: bag ? p.bagCost : p.buyPrice,
           bagWeightKg: bag ? p.bagWeightKg : 0,
+          unitLabel: p.labelFor(soldAs),
           note: note,
+          productName: p.name,
+          partNo: p.partNo,
+          warrantyDays: p.warrantyDays,
         ),
       );
     }
@@ -404,6 +581,7 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
     String paymentMethod = '',
     String note = '',
   }) {
+    if (isEditingSale) throw PosException('احفظ تعديل الفاتورة أو ألغه الأول');
     final sale = mutate(
       (d) => d.completeSale(
         List.of(cart),
@@ -418,6 +596,65 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
       ),
     );
     cart.clear();
+    invoiceDraft.reset();
+    notifyListeners();
+    return sale;
+  }
+
+  /// معاينة الفاتورة المعدّلة بنفس رقمها قبل الحفظ.
+  Sale previewEditedSale({
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+    String paymentMethod = '',
+    String note = '',
+  }) {
+    final number = _editingSaleNumber;
+    if (number == null) throw PosException('مفيش فاتورة مفتوحة للتعديل');
+    data.actor = user?.username ?? '';
+    data.actorIsManager = user?.isManager ?? false;
+    return data.previewReplaceSale(
+      number,
+      List.of(cart),
+      discount: discount,
+      customerId: customerId,
+      customerName: customerName,
+      customerPhone: customerPhone,
+      paid: paid,
+      paymentMethod: paymentMethod,
+      note: note,
+    );
+  }
+
+  /// حفظ تعديل الفاتورة المفتوحة في النموذج، وبعدها رجوع الفاتورة الجديدة
+  /// اللي كانت بتتكتب قبل فتح التعديل.
+  Sale saveEditedSale({
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+    String paymentMethod = '',
+    String note = '',
+  }) {
+    final number = _editingSaleNumber;
+    if (number == null) throw PosException('مفيش فاتورة مفتوحة للتعديل');
+    final sale = mutate(
+      (d) => d.replaceSale(
+        number,
+        List.of(cart),
+        discount: discount,
+        customerId: customerId,
+        customerName: customerName,
+        customerPhone: customerPhone,
+        paid: paid,
+        paymentMethod: paymentMethod,
+        note: note,
+      ),
+    );
+    _restorePreEditForm();
     notifyListeners();
     return sale;
   }
@@ -505,7 +742,7 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
   void logout() {
     sync?.stop();
     user = null;
-    cart.clear();
+    _resetInvoiceFormState();
     notifyListeners();
     final a = auth;
     if (a != null) unawaited(_signOut(a));
@@ -521,7 +758,7 @@ class PosStore extends ChangeNotifier with WidgetsBindingObserver implements Syn
 
   /// تفريغ السلة من غير تسجيل خروج (بعد استرجاع نسخة أو مسح البيانات المحلية).
   void _resetCart() {
-    cart.clear();
+    _resetInvoiceFormState();
     notifyListeners();
   }
 

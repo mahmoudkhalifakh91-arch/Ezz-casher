@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/format.dart';
+import '../core/global_ids.dart';
 import '../core/models.dart';
 import '../platform_stub.dart' if (dart.library.js_interop) '../platform_web.dart' as platform;
 import '../invoice/invoice_preview.dart';
@@ -66,16 +67,27 @@ class _SalesScreenState extends State<SalesScreen> {
   /// تسجيل البيع فعلاً. بيرجّع الفاتورة أو null لو فشل.
   Sale? _commit(double discount, int? customerId, String name, String phone, double? paid, String payMethod, String note) {
     try {
-      final sale = widget.store.checkout(
-        discount: discount,
-        customerId: customerId,
-        customerName: name,
-        customerPhone: phone,
-        paid: paid,
-        paymentMethod: payMethod,
-        note: note,
-      );
-      toast(context, 'اكتملت عملية البيع');
+      final editing = widget.store.isEditingSale;
+      final sale = editing
+          ? widget.store.saveEditedSale(
+              discount: discount,
+              customerId: customerId,
+              customerName: name,
+              customerPhone: phone,
+              paid: paid,
+              paymentMethod: payMethod,
+              note: note,
+            )
+          : widget.store.checkout(
+              discount: discount,
+              customerId: customerId,
+              customerName: name,
+              customerPhone: phone,
+              paid: paid,
+              paymentMethod: payMethod,
+              note: note,
+            );
+      toast(context, editing ? 'تم حفظ تعديل الفاتورة' : 'اكتملت عملية البيع');
       return sale;
     } catch (e) {
       toast(context, '$e', error: true);
@@ -101,15 +113,25 @@ class _SalesScreenState extends State<SalesScreen> {
   Future<void> _preview(double discount, int? customerId, String name, String phone, double? paid, String payMethod, String note) async {
     final Sale draft;
     try {
-      draft = widget.store.previewCheckout(
-        discount: discount,
-        customerId: customerId,
-        customerName: name,
-        customerPhone: phone,
-        paid: paid,
-        paymentMethod: payMethod,
-        note: note,
-      );
+      draft = widget.store.isEditingSale
+          ? widget.store.previewEditedSale(
+              discount: discount,
+              customerId: customerId,
+              customerName: name,
+              customerPhone: phone,
+              paid: paid,
+              paymentMethod: payMethod,
+              note: note,
+            )
+          : widget.store.previewCheckout(
+              discount: discount,
+              customerId: customerId,
+              customerName: name,
+              customerPhone: phone,
+              paid: paid,
+              paymentMethod: payMethod,
+              note: note,
+            );
     } catch (e) {
       toast(context, '$e', error: true);
       return;
@@ -153,7 +175,8 @@ class _SalesScreenState extends State<SalesScreen> {
 
   Widget _tile(Product p) {
     final scheme = Theme.of(context).colorScheme;
-    final out = p.stock <= 0;
+    final available = widget.store.availableStockFor(p.id);
+    final out = available <= 0;
     final stockColor = (out || p.isLow) ? Colors.red.shade600 : Colors.green.shade700;
     final hint = Theme.of(context).hintColor;
 
@@ -298,7 +321,11 @@ class _SalesScreenState extends State<SalesScreen> {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      out ? 'نفدت الكمية' : 'متوفر: ${p.stockShort}',
+                      out
+                          ? 'نفدت الكمية'
+                          : widget.store.isEditingSale
+                              ? 'متاح للتعديل: ${num2(available)}'
+                              : 'متوفر: ${p.stockShort}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: stockColor),
@@ -425,7 +452,7 @@ class _SalesScreenState extends State<SalesScreen> {
               ),
               Expanded(
                 child: _desk
-                    ? SalesDesk(store: store)
+                    ? SalesDesk(key: ValueKey('desk-${store.invoiceDraftVersion}'), store: store)
                     : Row(
                         children: [
                           Expanded(flex: 6, child: _products()),
@@ -433,7 +460,13 @@ class _SalesScreenState extends State<SalesScreen> {
                             flex: 5,
                             child: Padding(
                               padding: const EdgeInsets.all(8),
-                              child: CartPanel(store: store, onCheckout: _checkout, onSaveOnly: _saveOnly, onPreview: _preview),
+                              child: CartPanel(
+                              key: ValueKey('cart-${store.invoiceDraftVersion}'),
+                              store: store,
+                              onCheckout: _checkout,
+                              onSaveOnly: _saveOnly,
+                              onPreview: _preview,
+                            ),
                             ),
                           ),
                         ],
@@ -450,7 +483,13 @@ class _SalesScreenState extends State<SalesScreen> {
                 flex: 5,
                 child: Padding(
                   padding: const EdgeInsets.all(8),
-                  child: CartPanel(store: store, onCheckout: _checkout, onSaveOnly: _saveOnly, onPreview: _preview),
+                  child: CartPanel(
+                key: ValueKey('cart-${store.invoiceDraftVersion}'),
+                store: store,
+                onCheckout: _checkout,
+                onSaveOnly: _saveOnly,
+                onPreview: _preview,
+              ),
                 ),
               ),
             ],
@@ -484,16 +523,30 @@ class _SalesScreenState extends State<SalesScreen> {
                         child: ListenableBuilder(
                           listenable: store,
                           builder: (_, __) => CartPanel(
+                            key: ValueKey('cart-sheet-${store.invoiceDraftVersion}'),
                             store: store,
-                            onCheckout: (d, c, n, p, pd, pm, nt) {
-                              Navigator.pop(sheet);
-                              _checkout(d, c, n, p, pd, pm, nt);
+                            onCheckout: (d, c, n, p, pd, pm, nt) async {
+                              final wasEditing = store.isEditingSale;
+                              if (!wasEditing) Navigator.pop(sheet);
+                              await _checkout(d, c, n, p, pd, pm, nt);
+                              if (wasEditing && !store.isEditingSale && sheet.mounted) Navigator.pop(sheet);
                             },
                             onSaveOnly: (d, c, n, p, pd, pm, nt) {
-                              Navigator.pop(sheet);
+                              final wasEditing = store.isEditingSale;
                               _saveOnly(d, c, n, p, pd, pm, nt);
+                              if ((wasEditing && !store.isEditingSale) || (!wasEditing && store.cart.isEmpty)) {
+                                Navigator.pop(sheet);
+                              }
                             },
-                            onPreview: _preview,
+                            onPreview: (d, c, n, p, pd, pm, nt) async {
+                              final wasEditing = store.isEditingSale;
+                              await _preview(d, c, n, p, pd, pm, nt);
+                              if (wasEditing && !store.isEditingSale && sheet.mounted) Navigator.pop(sheet);
+                            },
+                            onCancelEdit: () {
+                              store.cancelEditSale();
+                              Navigator.pop(sheet);
+                            },
                           ),
                         ),
                       ),
@@ -541,6 +594,7 @@ class CartPanel extends StatefulWidget {
     required this.onCheckout,
     required this.onSaveOnly,
     required this.onPreview,
+    this.onCancelEdit,
   });
   final PosStore store;
 
@@ -552,6 +606,9 @@ class CartPanel extends StatefulWidget {
 
   /// معاينة قبل التسجيل.
   final void Function(double discount, int? customerId, String name, String phone, double? paid, String payMethod, String note) onPreview;
+
+  /// إلغاء تعديل الفاتورة. في شاشة الموبايل بيقفل درج السلة كمان.
+  final VoidCallback? onCancelEdit;
   @override
   State<CartPanel> createState() => _CartPanelState();
 }
@@ -559,16 +616,43 @@ class CartPanel extends StatefulWidget {
 class _CartPanelState extends State<CartPanel> {
   static const _payMethods = ['نقدي', 'فيزا', 'تحويل بنكي', 'محفظة إلكترونية'];
 
-  final _discount = TextEditingController();
-  final _paid = TextEditingController();
-  final _name = TextEditingController();
-  final _phone = TextEditingController();
-  final _note = TextEditingController();
+  late final _discount = TextEditingController(text: widget.store.invoiceDraft.discountText);
+  late final _paid = TextEditingController(text: widget.store.invoiceDraft.paidText);
+  late final _name = TextEditingController(text: widget.store.invoiceDraft.customerName);
+  late final _phone = TextEditingController(text: widget.store.invoiceDraft.customerPhone);
+  late final _note = TextEditingController(text: widget.store.invoiceDraft.note);
   final _nameFocus = FocusNode();
   Customer? _selectedCustomer;
-  bool _credit = false; // نوع البيع: كاش / آجل
-  String _payMethod = _payMethods.first;
+  late bool _credit = widget.store.invoiceDraft.credit; // نوع البيع: كاش / آجل
+  late String _payMethod = widget.store.invoiceDraft.paymentMethod;
   bool _hadItems = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final id = widget.store.invoiceDraft.customerId;
+    if (id != null) {
+      _selectedCustomer = widget.store.data.customers.where((c) => c.id == id).firstOrNull;
+    }
+  }
+
+  List<String> get _payMethodOptions =>
+      _payMethods.contains(_payMethod) ? _payMethods : [..._payMethods, _payMethod];
+
+  void _saveDraft() {
+    widget.store.updateInvoiceDraft(
+      InvoiceDraft(
+        customerId: _customerId,
+        customerName: _name.text,
+        customerPhone: _phone.text,
+        credit: _credit,
+        discountText: _discount.text,
+        paidText: _paid.text,
+        paymentMethod: _payMethod,
+        note: _note.text,
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -596,19 +680,21 @@ class _CartPanelState extends State<CartPanel> {
     _selectedCustomer = null;
     _credit = false;
     _payMethod = _payMethods.first;
+    widget.store.invoiceDraft.reset();
   }
 
-  Future<void> _editQuantity(CartLine l, Product p) async {
-    final unit = l.label(p);
+  Future<void> _editQuantity(CartLine l, Product? p) async {
+    final unit = l.displayLabel(p);
     final c = TextEditingController(text: num2(l.quantity));
     final value = await showDialog<String>(
       context: context,
       builder: (d) => AlertDialog(
-        title: Text(p.name),
+        title: Text(l.displayName(p)),
         content: field(
           c,
           'الكمية ($unit)',
           number: true,
+          autofocus: true,
           onSubmitted: (v) => Navigator.pop(d, v),
         ),
         actions: [
@@ -629,10 +715,10 @@ class _CartPanelState extends State<CartPanel> {
   }
 
   /// بند في السلة: صورة + اسم + طريقة البيع + التحكم في الكمية.
-  Widget _cartLine(CartLine l, Product p, Color border) {
+  Widget _cartLine(CartLine l, Product? p, Color border) {
     final store = widget.store;
     final hint = Theme.of(context).hintColor;
-    final unit = l.label(p);
+    final unit = l.displayLabel(p);
     final step = (l.soldAs == soldKilo || l.soldAs == soldMeter) ? 0.5 : 1.0;
     final bag = l.soldAs == soldBag;
     return Container(
@@ -643,20 +729,20 @@ class _CartPanelState extends State<CartPanel> {
         children: [
           Row(
             children: [
-              ProductImage(image: p.image, width: 44, height: 44),
+              ProductImage(image: p?.image ?? '', width: 44, height: 44),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      p.name,
+                      l.displayName(p),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     Text(
-                      '${egp(l.unitPrice)} / $unit${bag ? ' (${num2(l.bagWeightKg)} كجم)' : ''}${l.soldAs == soldPack ? ' (${num2(l.factor)} ${p.unitName})' : ''}',
+                      '${egp(l.unitPrice)} / $unit${bag ? ' (${num2(l.bagWeightKg)} كجم)' : ''}${l.soldAs == soldPack && p != null ? ' (${num2(l.factor)} ${p.unitName})' : ''}',
                       style: TextStyle(fontSize: 11.5, color: hint),
                     ),
                     if (l.note.isNotEmpty)
@@ -674,7 +760,7 @@ class _CartPanelState extends State<CartPanel> {
               ),
             ],
           ),
-          if (p.hasUnits) ...[
+          if (p != null && p.hasUnits) ...[
             const SizedBox(height: 6),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -747,7 +833,7 @@ class _CartPanelState extends State<CartPanel> {
     final dark = isDark(context);
 
     // السلة اتفضّت (بيع اتسجّل بعد المعاينة): نفضّي خانات الخصم والمدفوع والعميل.
-    if (_hadItems && store.cart.isEmpty) {
+    if (_hadItems && store.cart.isEmpty && !store.isEditingSale) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         setState(_clearForm);
@@ -762,8 +848,8 @@ class _CartPanelState extends State<CartPanel> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               PanelHeader(
-                icon: Icons.shopping_cart,
-                title: 'سلة المشتريات',
+                icon: store.isEditingSale ? Icons.edit_note : Icons.shopping_cart,
+                title: store.isEditingSale ? 'تعديل فاتورة #${invoiceLabel(store.editingSaleNumber!)}' : 'سلة المشتريات',
                 trailing: store.cart.isEmpty
                     ? null
                     : Text(
@@ -780,14 +866,38 @@ class _CartPanelState extends State<CartPanel> {
           ),
         );
 
-    if (store.cart.isEmpty) return shell(const EmptyState('السلة فارغة'));
+    if (store.cart.isEmpty) {
+      return shell(
+        Column(
+          children: [
+            if (store.isEditingSale)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('حذفت كل بنود الفاتورة. أضف منتجاً علشان تقدر تحفظ التعديل، أو ألغِ التعديل.'),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: widget.onCancelEdit ?? store.cancelEditSale,
+                      icon: const Icon(Icons.close, size: 18),
+                      label: const Text('إلغاء التعديل'),
+                    ),
+                  ],
+                ),
+              ),
+            const Expanded(child: EmptyState('السلة فارغة')),
+          ],
+        ),
+      );
+    }
 
     final discount = _discount.text.trim().isEmpty ? 0.0 : parseNum(_discount.text);
     final valid = discount != null && discount >= 0 && discount <= store.cartTotal;
     final disc = valid ? discount : 0.0;
     final net = money(store.cartTotal - disc);
     final custId = _customerId;
-    final prevDebt = custId == null ? 0.0 : store.data.customerDebt(custId);
+    final prevDebt = custId == null ? 0.0 : store.customerDebtForForm(custId);
     final finalTotal = money(net + prevDebt);
     final typed = parseNum(_paid.text);
     final paidNow = _paid.text.trim().isEmpty ? (_credit ? 0.0 : net) : (typed ?? 0);
@@ -817,8 +927,10 @@ class _CartPanelState extends State<CartPanel> {
       }
       // آجل: اللي اتدفع بس (أو صفر)، كاش: فاضي = دفع كامل
       final p = _credit ? (typedV ?? 0) : typedV;
-      // دفع كامل بالظبط = null. لو دفع أكتر من الصافي نسيبه علشان الفايض يتحصّل من الدين السابق.
-      final paidV = (p != null && p >= net && p <= net + 0.004) ? null : p;
+      // في التعديل الفايض مش بيتحصّل من دين سابق. في البيع الجديد بنسيبه للتحصيل التلقائي.
+      final paidV = store.isEditingSale
+          ? (p != null && p >= net - 0.004 ? null : p)
+          : ((p != null && p >= net && p <= net + 0.004) ? null : p);
       final owes = paidV != null && paidV < net - 0.004;
       if (owes && _customerId == null && _name.text.trim().isEmpty && _phone.text.trim().isEmpty) {
         toast(context, 'ادخل اسم العميل أو رقم هاتفه للبيع بالأجل', error: true);
@@ -835,7 +947,8 @@ class _CartPanelState extends State<CartPanel> {
       final name = id == null ? _name.text.trim() : '';
       final phone = id == null ? _phone.text.trim() : '';
       final pm = _payMethod, nt = _note.text;
-      if (reset) setState(_clearForm);
+      // ما نمسحش النموذج قبل الحفظ: لو الحفظ فشل، بيانات المستخدم تفضل موجودة.
+      // بعد نجاح بيع جديد السلة بتفضى و_clearForm بتتنادى من build.
       fn(a.d, id, name, phone, a.paidV, pm, nt);
     }
 
@@ -844,8 +957,26 @@ class _CartPanelState extends State<CartPanel> {
       ListView(
         padding: const EdgeInsets.all(12),
         children: [
-          for (final l in store.cart.toList())
-            if (store.data.product(l.productId) case final Product p) _cartLine(l, p, border),
+          if (store.isEditingSale) ...[
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: scheme.primaryContainer,
+                border: Border.all(color: border),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.edit_note, size: 20),
+                  const SizedBox(width: 8),
+                  const Expanded(child: Text('الفاتورة مفتوحة للتعديل بنفس رقمها وتاريخها.')),
+                  TextButton(onPressed: widget.onCancelEdit ?? store.cancelEditSale, child: const Text('إلغاء التعديل')),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          for (final l in store.cart.toList()) _cartLine(l, store.data.product(l.productId), border),
           const SizedBox(height: 8),
           Autocomplete<Customer>(
             textEditingController: _name,
@@ -859,12 +990,13 @@ class _CartPanelState extends State<CartPanel> {
             onSelected: (c) => setState(() {
               _selectedCustomer = c;
               _phone.text = c.phone;
+              _saveDraft();
             }),
             fieldViewBuilder: (context, controller, focusNode, onSubmit) => TextField(
               controller: controller,
               focusNode: focusNode,
               textInputAction: TextInputAction.next,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(_saveDraft),
               decoration: const InputDecoration(
                 labelText: 'العميل',
                 hintText: 'اسم العميل أو الهاتف — لو جديد هيضاف تلقائي',
@@ -884,7 +1016,7 @@ class _CartPanelState extends State<CartPanel> {
                     children: [
                       for (final c in options)
                         Builder(builder: (_) {
-                          final debt = store.data.customerDebt(c.id);
+                          final debt = store.customerDebtForForm(c.id);
                           return ListTile(
                             dense: true,
                             title: Text(c.name),
@@ -920,7 +1052,7 @@ class _CartPanelState extends State<CartPanel> {
             TextField(
               controller: _phone,
               keyboardType: TextInputType.phone,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(_saveDraft),
               decoration: const InputDecoration(labelText: 'رقم الهاتف (اختياري)'),
             ),
           ],
@@ -935,7 +1067,10 @@ class _CartPanelState extends State<CartPanel> {
                     DropdownMenuItem(value: false, child: Text('كاش')),
                     DropdownMenuItem(value: true, child: Text('آجل')),
                   ],
-                  onChanged: (v) => setState(() => _credit = v ?? false),
+                  onChanged: (v) => setState(() {
+                    _credit = v ?? false;
+                    _saveDraft();
+                  }),
                 ),
               ),
               const SizedBox(width: 8),
@@ -943,8 +1078,11 @@ class _CartPanelState extends State<CartPanel> {
                 child: DropdownButtonFormField<String>(
                   value: _payMethod,
                   decoration: const InputDecoration(labelText: 'طريقة الدفع'),
-                  items: [for (final m in _payMethods) DropdownMenuItem(value: m, child: Text(m))],
-                  onChanged: (v) => setState(() => _payMethod = v ?? _payMethods.first),
+                  items: [for (final m in _payMethodOptions) DropdownMenuItem(value: m, child: Text(m))],
+                  onChanged: (v) => setState(() {
+                    _payMethod = v ?? _payMethods.first;
+                    _saveDraft();
+                  }),
                 ),
               ),
             ],
@@ -953,10 +1091,9 @@ class _CartPanelState extends State<CartPanel> {
           Row(
             children: [
               Expanded(
-                child: TextField(
+                child: NumberTextField(
                   controller: _discount,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  onChanged: (_) => setState(() {}),
+                  onChanged: (_) => setState(_saveDraft),
                   decoration: InputDecoration(
                     labelText: 'خصم (ج.م)',
                     errorText: valid ? null : 'خصم غير صحيح',
@@ -965,10 +1102,9 @@ class _CartPanelState extends State<CartPanel> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: TextField(
+                child: NumberTextField(
                   controller: _paid,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  onChanged: (_) => setState(() {}),
+                  onChanged: (_) => setState(_saveDraft),
                   decoration: InputDecoration(
                     labelText: 'المبلغ المدفوع',
                     hintText: _credit ? 'فارغ = آجل بالكامل' : 'فارغ = دفع كامل',
@@ -982,13 +1118,14 @@ class _CartPanelState extends State<CartPanel> {
             controller: _note,
             minLines: 2,
             maxLines: 3,
+            onChanged: (_) => _saveDraft(),
             decoration: const InputDecoration(labelText: 'ملاحظة'),
           ),
           const SizedBox(height: 12),
           line('عدد الأصناف:', '${store.cart.length}', size: 13),
           line('إجمالي الكمية:', num2(store.cart.fold<double>(0, (a, l) => a + l.quantity)), size: 13),
           line('ديون سابقة:', egp(prevDebt), color: prevDebt > 0 ? Brand.gold700 : null, size: 13),
-          if (prevDebt > 0.004 && paidNow > net + 0.004)
+          if (!store.isEditingSale && prevDebt > 0.004 && paidNow > net + 0.004)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
@@ -1053,7 +1190,7 @@ class _CartPanelState extends State<CartPanel> {
                       style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
                       icon: const Icon(Icons.print, size: 18),
                       onPressed: valid ? () => run(widget.onCheckout, reset: true) : null,
-                      label: const FittedBox(fit: BoxFit.scaleDown, child: Text('طباعة')),
+                      label: FittedBox(fit: BoxFit.scaleDown, child: Text(store.isEditingSale ? 'حفظ وطباعة' : 'طباعة')),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -1061,11 +1198,23 @@ class _CartPanelState extends State<CartPanel> {
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
                       onPressed: valid ? () => run(widget.onSaveOnly, reset: true) : null,
-                      child: const FittedBox(fit: BoxFit.scaleDown, child: Text('حفظ بدون طباعة')),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(store.isEditingSale ? 'حفظ تعديل الفاتورة' : 'حفظ بدون طباعة'),
+                      ),
                     ),
                   ),
                 ],
               ),
+              if (store.isEditingSale) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                  onPressed: widget.onCancelEdit ?? store.cancelEditSale,
+                  icon: const Icon(Icons.close, size: 18),
+                  label: const Text('إلغاء التعديل والرجوع للفواتير'),
+                ),
+              ],
             ],
           ),
         ],

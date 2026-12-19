@@ -50,7 +50,7 @@ class _UnitDialogState extends State<_UnitDialog> {
     super.dispose();
   }
 
-  double get _available => (p.stock - widget.store.reservedStock(p.id)).clamp(0.0, double.infinity).toDouble();
+  double get _available => (widget.store.availableStockFor(p.id) - widget.store.reservedStock(p.id)).clamp(0.0, double.infinity).toDouble();
 
   int get _count {
     final v = parseNum(_qty.text) ?? 0;
@@ -248,11 +248,11 @@ class _UnitDialogState extends State<_UnitDialog> {
                     Row(
                       children: [
                         Expanded(
-                          child: TextField(
+                          child: NumberTextField(
                             key: ValueKey(_index),
                             controller: _qty,
                             autofocus: true,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: false),
+                            decimal: false,
                             onChanged: (_) => setState(() {}),
                             onSubmitted: (_) {
                               if (valid) _confirm();

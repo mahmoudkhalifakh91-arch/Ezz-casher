@@ -277,10 +277,18 @@ class CartLine {
     this.factor = 1,
     this.unitLabel = '',
     this.note = '',
+    this.productName = '',
+    this.partNo = '',
+    this.warrantyDays = 0,
   });
 
   final int id, productId;
   final String soldAs, note, unitLabel;
+
+  /// نسخة من بيانات الصنف وقت إضافته أو وقت فتح فاتورة قديمة للتعديل.
+  /// بتخلي البند يظهر ويتعدل حتى لو الصنف اتحذف من المخزون بعد البيع.
+  final String productName, partNo;
+  final int warrantyDays;
   double quantity;
 
   /// سعر وتكلفة الوحدة المباعة (للشيكارة: سعر وتكلفة الشيكارة).
@@ -311,6 +319,36 @@ class CartLine {
   double get stockUse => quantity * stockFactor;
 
   String label(Product p) => (soldAs == soldPack && unitLabel.isNotEmpty) ? unitLabel : p.labelFor(soldAs);
+
+  String displayName(Product? p) => productName.isNotEmpty ? productName : (p?.name ?? 'صنف محذوف');
+
+  String displayLabel(Product? p) {
+    if (unitLabel.isNotEmpty) return unitLabel;
+    if (p != null) return p.labelFor(soldAs);
+    return switch (soldAs) {
+      soldBag => 'شيكارة',
+      soldKilo => 'كجم',
+      soldMeter => 'متر',
+      soldPack => 'عبوة',
+      _ => 'قطعة',
+    };
+  }
+
+  CartLine copy({int? id, double? quantity}) => CartLine(
+        id: id ?? this.id,
+        productId: productId,
+        soldAs: soldAs,
+        quantity: quantity ?? this.quantity,
+        unitPrice: unitPrice,
+        unitCost: unitCost,
+        bagWeightKg: bagWeightKg,
+        factor: factor,
+        unitLabel: unitLabel,
+        note: note,
+        productName: productName,
+        partNo: partNo,
+        warrantyDays: warrantyDays,
+      );
 }
 
 class SaleItem {

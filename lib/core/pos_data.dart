@@ -310,30 +310,45 @@ class PosData {
 
   // ---------- البيع ----------
   /// بنود الفاتورة من السلة (بيتأكد من الكميات والمخزون) من غير ما يغيّر أي حاجة.
-  List<SaleItem> _saleItems(List<CartLine> cart) {
+  ///
+  /// [stockAllowance] بتستخدم وقت تعديل فاتورة موجودة: كمية الفاتورة الأصلية
+  /// كانت اتخصمت من المخزون قبل كده، فبتتضاف للمتاح أثناء التحقق. ولو الصنف
+  /// اتحذف من المخزون بعد البيع، [allowMissingSnapshot] بتسمح بتعديل البند
+  /// من بياناته المحفوظة في الفاتورة بدل ما التعديل يقف خالص.
+  List<SaleItem> _saleItems(
+    List<CartLine> cart, {
+    Map<int, double> stockAllowance = const {},
+    bool allowMissingSnapshot = false,
+  }) {
     final items = <SaleItem>[];
     final used = <int, double>{};
     for (final l in cart) {
       final p = product(l.productId);
-      if (p == null) throw PosException('منتج في السلة لم يعد موجوداً');
-      if (l.quantity <= 0) throw PosException('الكمية غير صحيحة في "${p.name}"');
-      final total = (used[p.id] ?? 0) + l.stockUse;
-      if (total > p.stock + 0.0001) throw PosException('الكمية غير كافية من "${p.name}"');
-      used[p.id] = total;
+      final name = l.displayName(p);
+      if (p == null && !(allowMissingSnapshot && l.productName.isNotEmpty)) {
+        throw PosException('منتج في السلة لم يعد موجوداً');
+      }
+      if (!l.quantity.isFinite || l.quantity <= 0 || !l.quantityOk(l.quantity)) {
+        throw PosException('الكمية غير صحيحة في "$name"');
+      }
+      final total = (used[l.productId] ?? 0) + l.stockUse;
+      final available = (p?.stock ?? 0) + (stockAllowance[l.productId] ?? 0);
+      if (total > available + 0.0001) throw PosException('الكمية غير كافية من "$name"');
+      used[l.productId] = total;
       items.add(
         SaleItem(
-          productId: p.id,
-          name: p.name,
-          quantity: l.quantity,
+          productId: l.productId,
+          name: name,
+          quantity: money(l.quantity),
           sellPrice: l.unitPrice,
           buyPrice: l.unitCost,
           soldAs: l.soldAs,
-          unitLabel: l.label(p),
+          unitLabel: l.displayLabel(p),
           bagWeightKg: l.bagWeightKg,
           factor: l.factor,
           note: l.note,
-          partNo: p.partNo,
-          warrantyDays: p.warrantyDays,
+          partNo: l.partNo.isNotEmpty ? l.partNo : (p?.partNo ?? ''),
+          warrantyDays: l.warrantyDays != 0 ? l.warrantyDays : (p?.warrantyDays ?? 0),
         ),
       );
     }
@@ -561,6 +576,170 @@ class PosData {
     return updated;
   }
 
+  Sale _saleForEdit(int number) {
+    final i = sales.indexWhere((s) => s.number == number);
+    if (i < 0) throw PosException('الفاتورة غير موجودة');
+    final old = sales[i];
+    if (!actorIsManager && !old.editOpen) {
+      throw PosException('تعديل الفاتورة للمدير بس. اطلب من المدير يفتح لك التعديل على الفاتورة دي');
+    }
+    if (returns.any((r) => r.saleNumber == number)) {
+      throw PosException('الفاتورة عليها مرتجعات، لا يمكن تعديلها');
+    }
+    return old;
+  }
+
+  /// التأكد إن الفاتورة ينفع تتفتح في نموذج التعديل الكامل قبل ما نوجّه المستخدم له.
+  void assertCanEditSale(int number) => _saleForEdit(number);
+
+  ({Customer? customer, String name, String phone}) _resolveEditCustomer(
+    int? customerId,
+    String customerName,
+    String customerPhone, {
+    required bool create,
+  }) {
+    var name = customerName.trim();
+    var phone = customerPhone.trim();
+    Customer? found;
+    for (final c in customers) {
+      if (c.id == customerId) found = c;
+    }
+    if (found == null && (name.isNotEmpty || phone.isNotEmpty)) {
+      if (phone.isNotEmpty) found = customers.where((c) => c.phone == phone).firstOrNull;
+      found ??= name.isEmpty ? null : customers.where((c) => c.name == name && (phone.isEmpty || c.phone.isEmpty)).firstOrNull;
+      if (found == null && create) {
+        found = Customer(id: newId(), name: name.isEmpty ? phone : name, phone: phone);
+        customers.insert(0, found);
+      }
+    }
+    if (found != null) {
+      if (name.isEmpty) name = found.name;
+      if (phone.isEmpty) phone = found.phone;
+    }
+    return (customer: found, name: name, phone: phone);
+  }
+
+  Sale _buildEditedSale(
+    Sale old,
+    List<CartLine> cart, {
+    required double discount,
+    required int? customerId,
+    required String customerName,
+    required String customerPhone,
+    required double? paid,
+    required String paymentMethod,
+    required String note,
+    required bool createCustomer,
+  }) {
+    if (cart.isEmpty) throw PosException('الفاتورة فارغة، أضف منتجاً أو استخدم زر الحذف');
+    final allowance = <int, double>{};
+    for (final it in old.items) {
+      allowance[it.productId] = (allowance[it.productId] ?? 0) + it.stockUse;
+    }
+    final items = _saleItems(cart, stockAllowance: allowance, allowMissingSnapshot: true);
+    _checkDiscount(discount, items);
+    if (paid != null && (!paid.isFinite || paid < 0)) throw PosException('المبلغ المدفوع غير صحيح');
+    final net = money(items.fold<double>(0, (a, i) => a + i.lineTotal) - discount);
+    final isCredit = paid != null && paid < net - 0.004;
+    if (isCredit && customerId == null && customerName.trim().isEmpty && customerPhone.trim().isEmpty) {
+      throw PosException('ادخل اسم العميل أو رقم هاتفه للبيع بالأجل');
+    }
+    final resolved = _resolveEditCustomer(
+      customerId,
+      customerName,
+      customerPhone,
+      create: createCustomer,
+    );
+    if (isCredit) {
+      _checkCreditLimit(resolved.customer, net - paid, excludeSaleNumber: old.number);
+    }
+    return Sale(
+      number: old.number,
+      date: old.date,
+      items: items,
+      discount: money(discount),
+      customerId: resolved.customer?.id,
+      customerName: resolved.name,
+      customerPhone: resolved.phone,
+      cashier: old.cashier,
+      paymentMethod: paymentMethod.trim(),
+      note: note.trim(),
+      // المدفوع هنا خاص بالفاتورة دي بس. أي فايض فوق قيمتها مش بيتحصّل من دين
+      // سابق أثناء التعديل، علشان ما يحصلش تحصيل مكرر لفايض اتسجل قبل كده.
+      paidAmount: isCredit ? money(paid) : null,
+      oldDebtCollected: resolved.customer?.id == old.customerId ? old.oldDebtCollected : 0,
+    );
+  }
+
+  /// معاينة تعديل فاتورة موجودة بنفس رقمها وتاريخها، من غير حفظ أو تغيير مخزون.
+  Sale previewReplaceSale(
+    int number,
+    List<CartLine> cart, {
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+    String paymentMethod = '',
+    String note = '',
+  }) {
+    final old = _saleForEdit(number);
+    return _buildEditedSale(
+      old,
+      cart,
+      discount: discount,
+      customerId: customerId,
+      customerName: customerName,
+      customerPhone: customerPhone,
+      paid: paid,
+      paymentMethod: paymentMethod,
+      note: note,
+      createCustomer: false,
+    );
+  }
+
+  /// تعديل فاتورة كاملة من نموذج البيع: بنود وعميل وخصم ودفع وملاحظة،
+  /// مع الحفاظ على رقم الفاتورة وتاريخها والكاشير الأصلي. المخزون بيتحرك
+  /// بالفرق بس بين البنود القديمة والجديدة.
+  Sale replaceSale(
+    int number,
+    List<CartLine> cart, {
+    double discount = 0,
+    int? customerId,
+    String customerName = '',
+    String customerPhone = '',
+    double? paid,
+    String paymentMethod = '',
+    String note = '',
+  }) {
+    final old = _saleForEdit(number);
+    final updated = _buildEditedSale(
+      old,
+      cart,
+      discount: discount,
+      customerId: customerId,
+      customerName: customerName,
+      customerPhone: customerPhone,
+      paid: paid,
+      paymentMethod: paymentMethod,
+      note: note,
+      createCustomer: true,
+    );
+    final stockDelta = <int, double>{};
+    for (final it in old.items) {
+      stockDelta[it.productId] = (stockDelta[it.productId] ?? 0) + it.stockUse;
+    }
+    for (final it in updated.items) {
+      stockDelta[it.productId] = (stockDelta[it.productId] ?? 0) - it.stockUse;
+    }
+    stockDelta.forEach(_adjustStock);
+    final i = sales.indexWhere((s) => s.number == number);
+    sales[i] = updated;
+    final viaPermission = !actorIsManager ? ' (بإذن المدير ${old.editOpenBy})' : '';
+    addLog('تعديل فاتورة', 'فاتورة ${invoiceLabel(old.number)}: ${old.total} → ${updated.total}$viaPermission');
+    return updated;
+  }
+
   /// حذف فاتورة (للمدير بس). لو عليها مرتجعات بتتحذف معاها في نفس العملية:
   /// - المخزون: بيرجع للمخزن اللي لسه مع العميل بس (المباع - المرتجع)، لأن المرتجع كان رجّع جزء قبل كده.
   /// - الفلوس: الفاتورة ومرتجعاتها بيتشالوا مع بعض، فدين العميل بيتحسب صح (دين الفاتورة - اللي نزل منه بالمرتجع).
@@ -688,9 +867,9 @@ class PosData {
   }
 
   /// بيرفض البيع بالأجل لو الدين بعد الفاتورة هيعدّي الحد الأقصى للعميل (لو متحدد).
-  void _checkCreditLimit(Customer? c, double due) {
+  void _checkCreditLimit(Customer? c, double due, {int? excludeSaleNumber}) {
     if (c == null || c.creditLimit <= 0) return;
-    final after = money(customerDebt(c.id) + due);
+    final after = money(customerDebt(c.id, excludeSaleNumber: excludeSaleNumber) + due);
     if (after > c.creditLimit + 0.004) {
       throw PosException('البيع ده هيخلّي دين ${c.name} $after، وده أكبر من حده الأقصى ${c.creditLimit}');
     }
@@ -709,8 +888,8 @@ class PosData {
 
   // ---------- ديون العملاء والتحصيل ----------
   /// المستحق على العميل = ديون فواتيره - المرتجعات اللي نزلت من الدين - اللي دفعه.
-  double customerDebt(int id) {
-    var debt = _customerFlow(id);
+  double customerDebt(int id, {int? excludeSaleNumber}) {
+    var debt = _customerFlow(id, excludeSaleNumber: excludeSaleNumber);
     for (final c in customers) {
       if (c.id == id) debt += c.openingBalance;
     }
@@ -718,11 +897,12 @@ class PosData {
   }
 
   /// حركة العميل (فواتير ومرتجعات ودفعات) من غير الرصيد المرحّل ومن غير تقريب لصفر.
-  double _customerFlow(int id) {
+  double _customerFlow(int id, {int? excludeSaleNumber}) {
     var debt = 0.0;
     for (final s in sales) {
       // الفايض المتحصّل تلقائي بيتسجل كدفعة منفصلة، فمبنخصمهوش هنا تاني (كان بيتخصم مرتين).
-      if (s.customerId == id) debt += s.due;
+      // وقت تعديل فاتورة بنستبعد دينها الحالي علشان ما يتحسبش مرتين.
+      if (s.customerId == id && s.number != excludeSaleNumber) debt += s.due;
     }
     for (final r in returns) {
       if (r.customerId == id) debt -= r.creditReduction;

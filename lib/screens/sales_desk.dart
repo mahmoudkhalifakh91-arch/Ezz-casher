@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/format.dart';
+import '../core/global_ids.dart';
 import '../core/models.dart';
 import '../core/pos_data.dart' show PosException;
 import '../invoice/invoice_preview.dart';
@@ -21,13 +22,13 @@ class SalesDesk extends StatefulWidget {
 class _SalesDeskState extends State<SalesDesk> {
   static const _payMethods = ['نقدي', 'فيزا', 'تحويل بنكي', 'محفظة إلكترونية'];
 
-  final _cashName = TextEditingController();
-  final _cashPhone = TextEditingController();
+  late final _cashName = TextEditingController(text: store.invoiceDraft.customerName);
+  late final _cashPhone = TextEditingController(text: store.invoiceDraft.customerPhone);
   final _prodSearch = TextEditingController();
   final _qty = TextEditingController(text: '1');
-  final _discount = TextEditingController();
-  final _paid = TextEditingController();
-  final _note = TextEditingController();
+  late final _discount = TextEditingController(text: store.invoiceDraft.discountText);
+  late final _paid = TextEditingController(text: store.invoiceDraft.paidText);
+  late final _note = TextEditingController(text: store.invoiceDraft.note);
 
   Customer? _selectedCustomer;
   final _cashFocus = FocusNode();
@@ -35,10 +36,37 @@ class _SalesDeskState extends State<SalesDesk> {
   // وحدة البيع المختارة للمنتج المحدد (معاملها) — بتتصفّر لما المنتج يتغير
   double? _unitFactor;
   int? _unitForProduct;
-  bool _credit = false; // نوع البيع: كاش / آجل
-  String _payMethod = _payMethods.first;
+  late bool _credit = store.invoiceDraft.credit; // نوع البيع: كاش / آجل
+  late String _payMethod = store.invoiceDraft.paymentMethod;
 
   PosStore get store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    final id = store.invoiceDraft.customerId;
+    if (id != null) {
+      _selectedCustomer = store.data.customers.where((c) => c.id == id).firstOrNull;
+    }
+  }
+
+  List<String> get _payMethodOptions =>
+      _payMethods.contains(_payMethod) ? _payMethods : [..._payMethods, _payMethod];
+
+  void _saveDraft() {
+    store.updateInvoiceDraft(
+      InvoiceDraft(
+        customerId: _customerId,
+        customerName: _cashName.text,
+        customerPhone: _cashPhone.text,
+        credit: _credit,
+        discountText: _discount.text,
+        paidText: _paid.text,
+        paymentMethod: _payMethod,
+        note: _note.text,
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -156,13 +184,19 @@ class _SalesDeskState extends State<SalesDesk> {
     setState(() {});
   }
 
-  Future<void> _editQuantity(CartLine l, Product p) async {
+  Future<void> _editQuantity(CartLine l, Product? p) async {
     final c = TextEditingController(text: num2(l.quantity));
     final value = await showDialog<String>(
       context: context,
       builder: (d) => AlertDialog(
-        title: Text(p.name),
-        content: field(c, 'الكمية (${l.label(p)})', number: true, onSubmitted: (v) => Navigator.pop(d, v)),
+        title: Text(l.displayName(p)),
+        content: field(
+          c,
+          'الكمية (${l.displayLabel(p)})',
+          number: true,
+          autofocus: true,
+          onSubmitted: (v) => Navigator.pop(d, v),
+        ),
         actions: [FilledButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('حفظ'))],
       ),
     );
@@ -196,6 +230,7 @@ class _SalesDeskState extends State<SalesDesk> {
     _unitForProduct = null;
     _credit = false;
     _payMethod = _payMethods.first;
+    store.invoiceDraft.reset();
   }
 
   /// بيانات الفاتورة من الشاشة، أو null (مع رسالة) لو فيه حاجة ناقصة أو غلط.
@@ -217,6 +252,10 @@ class _SalesDeskState extends State<SalesDesk> {
     }
     // آجل: اللي اتدفع بس (أو صفر)، كاش: فاضي = دفع كامل
     final paid = _credit ? (typed ?? 0) : typed;
+    if (store.isEditingSale) {
+      // في التعديل المدفوع خاص بالفاتورة دي بس، والفايض مش بيتحصّل من دين سابق.
+      return (discount: discount, paid: paid != null && paid >= net - 0.004 ? null : paid);
+    }
     // دفع كامل بالظبط = null. لو دفع أكتر من الصافي نسيبه عشان الفايض يتحصّل من الدين السابق.
     return (discount: discount, paid: paid != null && paid >= net && paid <= net + 0.004 ? null : paid);
   }
@@ -227,15 +266,25 @@ class _SalesDeskState extends State<SalesDesk> {
     if (a == null) return;
     final Sale draft;
     try {
-      draft = store.previewCheckout(
-        discount: a.discount,
-        customerId: _customerId,
-        customerName: _customerId == null ? _cashName.text.trim() : '',
-        customerPhone: _customerId == null ? _cashPhone.text.trim() : '',
-        paid: a.paid,
-        paymentMethod: _payMethod,
-        note: _note.text,
-      );
+      draft = store.isEditingSale
+          ? store.previewEditedSale(
+              discount: a.discount,
+              customerId: _customerId,
+              customerName: _customerId == null ? _cashName.text.trim() : '',
+              customerPhone: _customerId == null ? _cashPhone.text.trim() : '',
+              paid: a.paid,
+              paymentMethod: _payMethod,
+              note: _note.text,
+            )
+          : store.previewCheckout(
+              discount: a.discount,
+              customerId: _customerId,
+              customerName: _customerId == null ? _cashName.text.trim() : '',
+              customerPhone: _customerId == null ? _cashPhone.text.trim() : '',
+              paid: a.paid,
+              paymentMethod: _payMethod,
+              note: _note.text,
+            );
     } catch (e) {
       toast(context, e is PosException ? e.message : '$e', error: true);
       return;
@@ -251,24 +300,35 @@ class _SalesDeskState extends State<SalesDesk> {
   Future<Sale?> _commit() async {
     final a = _args();
     if (a == null) return null;
+    final editing = store.isEditingSale;
     final Sale sale;
     try {
-      sale = store.checkout(
-        discount: a.discount,
-        customerId: _customerId,
-        customerName: _customerId == null ? _cashName.text.trim() : '',
-        customerPhone: _customerId == null ? _cashPhone.text.trim() : '',
-        paid: a.paid,
-        paymentMethod: _payMethod,
-        note: _note.text,
-      );
+      sale = editing
+          ? store.saveEditedSale(
+              discount: a.discount,
+              customerId: _customerId,
+              customerName: _customerId == null ? _cashName.text.trim() : '',
+              customerPhone: _customerId == null ? _cashPhone.text.trim() : '',
+              paid: a.paid,
+              paymentMethod: _payMethod,
+              note: _note.text,
+            )
+          : store.checkout(
+              discount: a.discount,
+              customerId: _customerId,
+              customerName: _customerId == null ? _cashName.text.trim() : '',
+              customerPhone: _customerId == null ? _cashPhone.text.trim() : '',
+              paid: a.paid,
+              paymentMethod: _payMethod,
+              note: _note.text,
+            );
     } catch (e) {
       toast(context, e is PosException ? e.message : '$e', error: true);
       return null;
     }
     if (mounted) {
-      setState(_reset);
-      toast(context, 'اكتملت عملية البيع');
+      if (!editing) setState(_reset);
+      toast(context, editing ? 'تم حفظ تعديل الفاتورة' : 'اكتملت عملية البيع');
     }
     return sale;
   }
@@ -327,8 +387,21 @@ class _SalesDeskState extends State<SalesDesk> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(label, style: TextStyle(fontSize: strong ? 15 : 13.5, fontWeight: strong ? FontWeight.w800 : FontWeight.w600, color: color)),
-            Text(value, style: TextStyle(fontSize: strong ? 17 : 14, fontWeight: FontWeight.w800, color: color)),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: strong ? 15 : 13.5, fontWeight: strong ? FontWeight.w800 : FontWeight.w600, color: color),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(value, style: TextStyle(fontSize: strong ? 17 : 14, fontWeight: FontWeight.w800, color: color)),
+              ),
+            ),
           ],
         ),
       );
@@ -338,11 +411,29 @@ class _SalesDeskState extends State<SalesDesk> {
     final debtors = store.data.customers.where((c) => store.data.customerDebt(c.id) > 0.004).length;
     final products = _products;
     return _panel(
-      'فاتورة جديدة',
+      store.isEditingSale ? 'تعديل فاتورة #${invoiceLabel(store.editingSaleNumber!)}' : 'فاتورة جديدة',
       Icons.receipt_long,
       ListView(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
         children: [
+          if (store.isEditingSale)
+            Container(
+              margin: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: scheme.primaryContainer,
+                border: Border.all(color: cardBorder(context)),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.edit_note, size: 20),
+                  const SizedBox(width: 8),
+                  const Expanded(child: Text('الفاتورة مفتوحة للتعديل بنفس رقمها وتاريخها.')),
+                  TextButton(onPressed: store.cancelEditSale, child: const Text('إلغاء التعديل')),
+                ],
+              ),
+            ),
           _lbl(
             'العميل',
             Autocomplete<Customer>(
@@ -357,11 +448,12 @@ class _SalesDeskState extends State<SalesDesk> {
               onSelected: (c) => setState(() {
                 _selectedCustomer = c;
                 _cashPhone.text = c.phone;
+                _saveDraft();
               }),
               fieldViewBuilder: (context, controller, focusNode, onSubmit) => TextField(
                 controller: controller,
                 focusNode: focusNode,
-                onChanged: (_) => setState(() {}), // لتحديث المديونية الظاهرة وحالة الربط لحظيًا
+                onChanged: (_) => setState(_saveDraft), // لتحديث المديونية الظاهرة وحالة الربط لحظيًا
                 decoration: const InputDecoration(
                   hintText: 'اكتب اسم العميل أو الهاتف — لو جديد هيضاف تلقائي باسمه',
                   isDense: true,
@@ -382,7 +474,7 @@ class _SalesDeskState extends State<SalesDesk> {
                         for (final c in options)
                           Builder(
                             builder: (_) {
-                              final debt = store.data.customerDebt(c.id);
+                              final debt = store.customerDebtForForm(c.id);
                               return ListTile(
                                 dense: true,
                                 title: Text(c.name),
@@ -404,7 +496,7 @@ class _SalesDeskState extends State<SalesDesk> {
           Builder(builder: (context) {
             final id = _customerId;
             if (id != null) {
-              final debt = store.data.customerDebt(id);
+              final debt = store.customerDebtForForm(id);
               return Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
@@ -427,6 +519,7 @@ class _SalesDeskState extends State<SalesDesk> {
               TextField(
                 controller: _cashPhone,
                 keyboardType: TextInputType.phone,
+                onChanged: (_) => _saveDraft(),
                 decoration: const InputDecoration(hintText: 'يفيد في البحث عنه لاحقًا', isDense: true),
               ),
             ),
@@ -438,7 +531,10 @@ class _SalesDeskState extends State<SalesDesk> {
                 DropdownMenuItem(value: false, child: Text('كاش')),
                 DropdownMenuItem(value: true, child: Text('آجل')),
               ],
-              onChanged: (v) => setState(() => _credit = v ?? false),
+              onChanged: (v) => setState(() {
+                _credit = v ?? false;
+                _saveDraft();
+              }),
             ),
           ),
           _lbl(
@@ -464,7 +560,14 @@ class _SalesDeskState extends State<SalesDesk> {
               value: products.any((p) => p.id == _productId) ? _productId : null,
               hint: 'اختار المنتج',
               items: [
-                for (final p in products) DropdownMenuItem<int?>(value: p.id, child: Text('${p.name} (${p.stockShort})', overflow: TextOverflow.ellipsis)),
+                for (final p in products)
+                  DropdownMenuItem<int?>(
+                    value: p.id,
+                    child: Text(
+                      store.isEditingSale ? '${p.name} (متاح للتعديل ${num2(store.availableStockFor(p.id))})' : '${p.name} (${p.stockShort})',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
               ],
               onChanged: (v) => setState(() {
                 _productId = v;
@@ -500,9 +603,8 @@ class _SalesDeskState extends State<SalesDesk> {
           }),
           _lbl(
             'الكمية',
-            TextField(
+            NumberTextField(
               controller: _qty,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
               onSubmitted: (_) => _addSelected(),
               decoration: const InputDecoration(isDense: true),
             ),
@@ -563,8 +665,10 @@ class _SalesDeskState extends State<SalesDesk> {
                 : ListView(
                     children: [
                       for (final l in lines)
-                        if (store.data.product(l.productId) case final Product p)
-                          Container(
+                        Builder(
+                          builder: (context) {
+                            final p = store.data.product(l.productId);
+                            return Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: border))),
                             child: Column(
@@ -577,8 +681,8 @@ class _SalesDeskState extends State<SalesDesk> {
                                       child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
-                                          Text(p.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-                                          Text('${egp(l.unitPrice)} / ${l.label(p)}', style: TextStyle(fontSize: 11, color: hint)),
+                                          Text(l.displayName(p), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                          Text('${egp(l.unitPrice)} / ${l.displayLabel(p)}', style: TextStyle(fontSize: 11, color: hint)),
                                           if (l.note.isNotEmpty) Text(l.note, style: const TextStyle(fontSize: 11, color: Brand.gold700)),
                                         ],
                                       ),
@@ -613,7 +717,7 @@ class _SalesDeskState extends State<SalesDesk> {
                                     ),
                                   ],
                                 ),
-                                if (p.hasUnits)
+                                if (p != null && p.hasUnits)
                                   SingleChildScrollView(
                                     scrollDirection: Axis.horizontal,
                                     child: Row(
@@ -633,7 +737,9 @@ class _SalesDeskState extends State<SalesDesk> {
                                   ),
                               ],
                             ),
-                          ),
+                            );
+                          },
+                        ),
                     ],
                   ),
           ),
@@ -647,7 +753,7 @@ class _SalesDeskState extends State<SalesDesk> {
     final discount = _discountValue;
     final before = store.cartTotal;
     final net = money(before - (discount ?? 0));
-    final prevDebt = _customerId == null ? 0.0 : store.data.customerDebt(_customerId!);
+    final prevDebt = _customerId == null ? 0.0 : store.customerDebtForForm(_customerId!);
     final finalTotal = money(net + prevDebt);
     final typed = parseNum(_paid.text);
     final paidNow = _paid.text.trim().isEmpty ? (_credit ? 0.0 : net) : (typed ?? 0);
@@ -663,7 +769,7 @@ class _SalesDeskState extends State<SalesDesk> {
           _row('عدد الأصناف:', '${store.cart.length}'),
           _row('إجمالي الكمية:', num2(store.cart.fold<double>(0, (a, l) => a + l.quantity))),
           _row('ديون سابقة:', egp(prevDebt), color: prevDebt > 0 ? Brand.gold700 : null),
-          if (prevDebt > 0.004 && paidNow > net + 0.004)
+          if (!store.isEditingSale && prevDebt > 0.004 && paidNow > net + 0.004)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(
@@ -674,10 +780,9 @@ class _SalesDeskState extends State<SalesDesk> {
           _row('إجمالي جديد قبل الخصم:', egp(before)),
           _lbl(
             'خصم على الفاتورة كلها',
-            TextField(
+            NumberTextField(
               controller: _discount,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(_saveDraft),
               decoration: InputDecoration(isDense: true, errorText: discount == null ? 'خصم غير صحيح' : null),
             ),
           ),
@@ -697,16 +802,18 @@ class _SalesDeskState extends State<SalesDesk> {
             'طريقة الدفع للمدفوع الآن',
             _box<String>(
               value: _payMethod,
-              items: [for (final m in _payMethods) DropdownMenuItem(value: m, child: Text(m))],
-              onChanged: (v) => setState(() => _payMethod = v ?? _payMethods.first),
+              items: [for (final m in _payMethodOptions) DropdownMenuItem(value: m, child: Text(m))],
+              onChanged: (v) => setState(() {
+                _payMethod = v ?? _payMethods.first;
+                _saveDraft();
+              }),
             ),
           ),
           _lbl(
             'المبلغ المراد دفعه (جزئي/كامل)',
-            TextField(
+            NumberTextField(
               controller: _paid,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(_saveDraft),
               decoration: InputDecoration(isDense: true, hintText: _credit ? 'اتركه فارغ = آجل بالكامل' : 'اتركه فارغ = دفع كامل'),
             ),
           ),
@@ -720,7 +827,13 @@ class _SalesDeskState extends State<SalesDesk> {
           if (store.user?.isManager ?? false) _row('الربح المتوقع:', egp(money(store.cartProfit - (discount ?? 0))), color: Colors.green.shade700),
           _lbl(
             'ملاحظة',
-            TextField(controller: _note, minLines: 3, maxLines: 4, decoration: const InputDecoration(isDense: true)),
+            TextField(
+              controller: _note,
+              minLines: 3,
+              maxLines: 4,
+              onChanged: (_) => _saveDraft(),
+              decoration: const InputDecoration(isDense: true),
+            ),
           ),
           const SizedBox(height: 14),
           FilledButton.icon(
@@ -737,7 +850,7 @@ class _SalesDeskState extends State<SalesDesk> {
                   style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
                   onPressed: _saveAndPrint,
                   icon: const Icon(Icons.print, size: 18),
-                  label: const FittedBox(fit: BoxFit.scaleDown, child: Text('طباعة')),
+                  label: FittedBox(fit: BoxFit.scaleDown, child: Text(store.isEditingSale ? 'حفظ وطباعة' : 'طباعة')),
                 ),
               ),
               const SizedBox(width: 8),
@@ -745,11 +858,23 @@ class _SalesDeskState extends State<SalesDesk> {
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
                   onPressed: () => _commit(),
-                  child: const FittedBox(fit: BoxFit.scaleDown, child: Text('حفظ بدون طباعة')),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(store.isEditingSale ? 'حفظ تعديل الفاتورة' : 'حفظ بدون طباعة'),
+                  ),
                 ),
               ),
             ],
           ),
+          if (store.isEditingSale) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+              onPressed: store.cancelEditSale,
+              icon: const Icon(Icons.close, size: 18),
+              label: const Text('إلغاء التعديل والرجوع للفواتير'),
+            ),
+          ],
         ],
       ),
     );

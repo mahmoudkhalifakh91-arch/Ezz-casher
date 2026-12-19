@@ -33,6 +33,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   String _tab = 'sales';
   final _scaffoldKey = GlobalKey<ScaffoldState>();
+  int? _lastEditingSaleNumber;
 
   /// بيسأل مرة واحدة في كل فتحة للتطبيق (لحد ما يتحدد السماح أو المنع).
   static bool _asked = false;
@@ -40,7 +41,25 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _lastEditingSaleNumber = widget.store.editingSaleNumber;
+    widget.store.addListener(_onStoreChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _askNotifications());
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChanged);
+    super.dispose();
+  }
+
+  /// فتح تعديل فاتورة يوجّه لنموذج البيع، وحفظه أو إلغاؤه يرجّع لقائمة الفواتير.
+  /// بنتابع الانتقال بس، فلو المستخدم راح شاشة تانية أثناء التعديل ما بنشدّهوش غصب.
+  void _onStoreChanged() {
+    final current = widget.store.editingSaleNumber;
+    if (current == _lastEditingSaleNumber) return;
+    _lastEditingSaleNumber = current;
+    if (!mounted) return;
+    setState(() => _tab = current == null ? 'reports' : 'sales');
   }
 
   Future<void> _askNotifications() async {
@@ -84,7 +103,7 @@ class _HomeScreenState extends State<HomeScreen> {
         'reports',
         manager ? 'التقارير' : 'الفواتير',
         Icons.description,
-        () => ReportsScreen(store: store),
+        () => ReportsScreen(store: store, onOpenSales: () => setState(() => _tab = 'sales')),
       ),
       if (manager) _Tab('analysis', 'تقارير المدة', Icons.bar_chart, () => AnalysisScreen(store: store)),
       if (manager && store.data.settings.archive.isNotEmpty)
@@ -283,10 +302,23 @@ class _NavPanel extends StatelessWidget {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(label, style: TextStyle(color: Brand.navy100, fontSize: big ? 13 : 12, fontWeight: big ? FontWeight.w700 : FontWeight.w500)),
-                            Text(
-                              value,
-                              style: TextStyle(color: color ?? Brand.navy100, fontSize: big ? 16 : 13, fontWeight: big ? FontWeight.w800 : FontWeight.w700),
+                            Expanded(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: Brand.navy100, fontSize: big ? 13 : 12, fontWeight: big ? FontWeight.w700 : FontWeight.w500),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  value,
+                                  style: TextStyle(color: color ?? Brand.navy100, fontSize: big ? 16 : 13, fontWeight: big ? FontWeight.w800 : FontWeight.w700),
+                                ),
+                              ),
                             ),
                           ],
                         ),

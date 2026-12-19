@@ -11,8 +11,11 @@ import 'stock_alerts_screen.dart';
 import '../core/global_ids.dart';
 
 class ReportsScreen extends StatefulWidget {
-  const ReportsScreen({super.key, required this.store});
+  const ReportsScreen({super.key, required this.store, this.onOpenSales});
   final PosStore store;
+
+  /// الانتقال لنموذج البيع بعد فتح فاتورة للتعديل.
+  final VoidCallback? onOpenSales;
   @override
   State<ReportsScreen> createState() => _ReportsScreenState();
 }
@@ -43,6 +46,20 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }
   }
 
+  /// فتح الفاتورة كاملة في نموذج البيع بدل نافذة تعديل الكميات الصغيرة.
+  Future<void> _openEdit(Sale sale) async {
+    final store = widget.store;
+    if (store.isEditingSale && store.editingSaleNumber != sale.number) {
+      final ok = await confirm(
+        context,
+        'فيه تعديل فاتورة تانية مفتوح ولسه ما اتحفظش. فتح الفاتورة دي هيلغي التعديل اللي فات. متأكد؟',
+      );
+      if (!ok || !mounted) return;
+    }
+    final opened = guard(context, () => store.beginEditSale(sale));
+    if (opened) widget.onOpenSales?.call();
+  }
+
   Widget _summary(String title, Color color, Map<String, String> rows) => SizedBox(
         width: 340,
         child: Card(
@@ -57,10 +74,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('${e.key}:'),
-                      Text(
-                        e.value,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      Expanded(child: Text('${e.key}:', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            e.value,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -319,10 +342,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                             ? TextButton.icon(
                                 icon: const Icon(Icons.edit, color: Colors.green),
                                 label: const Text('تعديل (مفتوح من المدير)'),
-                                onPressed: () => showDialog<void>(
-                                  context: context,
-                                  builder: (_) => _EditInvoiceDialog(store: store, sale: s),
-                                ),
+                                onPressed: () => _openEdit(s),
                               )
                             : TextButton.icon(
                                 icon: const Icon(Icons.lock_outline),
@@ -354,10 +374,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         TextButton.icon(
                           icon: const Icon(Icons.edit),
                           label: const Text('تعديل'),
-                          onPressed: () => showDialog<void>(
-                            context: context,
-                            builder: (_) => _EditInvoiceDialog(store: store, sale: s),
-                          ),
+                          onPressed: () => _openEdit(s),
                         ),
                         TextButton.icon(
                           icon: const Icon(Icons.delete, color: Colors.red),
@@ -394,81 +411,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
       ],
     );
   }
-}
-
-/// المخزون ما بيتغيرش إلا لما تضغط حفظ.
-class _EditInvoiceDialog extends StatefulWidget {
-  const _EditInvoiceDialog({required this.store, required this.sale});
-  final PosStore store;
-  final Sale sale;
-  @override
-  State<_EditInvoiceDialog> createState() => _EditInvoiceDialogState();
-}
-
-class _EditInvoiceDialogState extends State<_EditInvoiceDialog> {
-  late final _qty = [
-    for (final i in widget.sale.items) TextEditingController(text: num2(i.quantity)),
-  ];
-  late final _discount = TextEditingController(
-    text: num2(widget.sale.discount),
-  );
-
-  @override
-  void dispose() {
-    for (final c in _qty) {
-      c.dispose();
-    }
-    _discount.dispose();
-    super.dispose();
-  }
-
-  void _save() {
-    final quantities = _qty.map((c) => parseNum(c.text)).toList();
-    final discount = parseNum(_discount.text);
-    if (discount == null || quantities.contains(null)) {
-      toast(context, 'تأكد من الأرقام المدخلة', error: true);
-      return;
-    }
-    final ok = guard(
-      context,
-      () => widget.store.mutate(
-        (d) => d.editSale(widget.sale.number, quantities.cast<double>(), discount),
-      ),
-      'تم حفظ تعديلات الفاتورة',
-    );
-    if (ok) Navigator.pop(context);
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: Text('تعديل الفاتورة #${invoiceLabel(widget.sale.number)}'),
-        content: SizedBox(
-          width: 500,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('اكتب 0 لحذف البند'),
-                for (var i = 0; i < _qty.length; i++)
-                  field(
-                    _qty[i],
-                    '${widget.sale.items[i].name} (${egp(widget.sale.items[i].sellPrice)}'
-                    '${widget.sale.items[i].unitLabel.isEmpty ? '' : ' / ${widget.sale.items[i].unitLabel}'})',
-                    number: true,
-                  ),
-                field(_discount, 'الخصم', number: true),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton(onPressed: _save, child: const Text('حفظ التغييرات')),
-        ],
-      );
 }
 
 /// مرتجع من فاتورة: بيرجّع الكميات للمخزن، وبينقص المبيعات والأرباح، ولو الفاتورة آجل بينزّل من الدين الأول.
@@ -533,7 +475,7 @@ class _ReturnDialogState extends State<_ReturnDialog> {
                         ],
                       ),
                     ),
-                    SizedBox(width: 90, child: field(_ctrls[k], 'الكمية', number: true)),
+                    SizedBox(width: 90, child: field(_ctrls[k], 'الكمية', number: true, autofocus: k == 0)),
                   ],
                 ),
               ),
