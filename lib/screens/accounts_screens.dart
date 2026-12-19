@@ -221,7 +221,7 @@ void openCustomerStatement(BuildContext context, PosStore store, Customer c) {
           for (final s in d.sales.where((s) => s.customerId == c.id)) {
             list.add(StatementEntry(
               s.date,
-              'فاتورة #${invoiceLabel(s.number)}',
+              'فاتورة #${invoiceLabel(s.number, s.invoiceNo)}',
               'الإجمالي ${egp(s.total)} • المدفوع ${egp(s.paid)}',
               plus: s.due,
             ));
@@ -229,7 +229,7 @@ void openCustomerStatement(BuildContext context, PosStore store, Customer c) {
           for (final r in d.returns.where((r) => r.customerId == c.id)) {
             list.add(StatementEntry(
               r.date,
-              'مرتجع من فاتورة #${invoiceLabel(r.saleNumber)}',
+              'مرتجع من فاتورة #${d.invoiceLabelFor(r.saleNumber)}',
               'قيمة المرتجع ${egp(r.refund)}',
               minus: r.creditReduction,
             ));

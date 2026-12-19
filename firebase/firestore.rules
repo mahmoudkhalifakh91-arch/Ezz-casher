@@ -92,7 +92,9 @@ service cloud.firestore {
                       && request.resource.data.cashierUid == request.auth.uid
                       && request.resource.data.items is list
                       && request.resource.data.items.size() > 0
-                      && request.resource.data.items.size() <= 200;
+                      && request.resource.data.items.size() <= 200
+                      && (request.resource.data.get('invoiceNo', 1001) is int)
+                      && request.resource.data.get('invoiceNo', 1001) > 0;
         allow update: if managerOf(shopId)
                       || (inShop(shopId)
                           && resource.data.get('editOpen', false) == true
@@ -185,6 +187,23 @@ service cloud.firestore {
                       && request.resource.data.keys().hasOnly(['device', 'uid', 'paths', 'at'])
                       && request.resource.data.uid == request.auth.uid;
         allow update: if false;
+        allow delete: if managerOf(shopId);
+      }
+
+      // عدّاد أرقام الفواتير القصيرة: كل جهاز بيحجز بلوك أرقام مرة واحدة،
+      // والعدّاد ما يرجعش لورا أبداً علشان رقم فاتورة ما يتكررش.
+      match /counters/invoice {
+        allow read: if inShop(shopId);
+        allow create: if inShop(shopId)
+                      && request.resource.data.keys().hasOnly(['next', 'updatedAt'])
+                      && request.resource.data.next is int
+                      && request.resource.data.next >= 1001
+                      && request.resource.data.next <= 10000000;
+        allow update: if inShop(shopId)
+                      && onlyChanges(['next', 'updatedAt'])
+                      && request.resource.data.next is int
+                      && request.resource.data.next > resource.data.next
+                      && request.resource.data.next <= resource.data.next + 10000;
         allow delete: if managerOf(shopId);
       }
 

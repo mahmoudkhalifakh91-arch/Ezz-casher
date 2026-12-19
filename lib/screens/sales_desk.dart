@@ -411,7 +411,7 @@ class _SalesDeskState extends State<SalesDesk> {
     final debtors = store.data.customers.where((c) => store.data.customerDebt(c.id) > 0.004).length;
     final products = _products;
     return _panel(
-      store.isEditingSale ? 'تعديل فاتورة #${invoiceLabel(store.editingSaleNumber!)}' : 'فاتورة جديدة',
+      store.isEditingSale ? 'تعديل فاتورة #${invoiceLabel(store.editingSaleNumber!, store.editingSale?.invoiceNo)}' : 'فاتورة جديدة',
       Icons.receipt_long,
       ListView(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),

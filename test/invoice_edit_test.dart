@@ -237,7 +237,7 @@ void main() {
     await tester.pumpWidget(PosApp(store: store));
     await tester.tap(find.text('التقارير').first);
     await tester.pump();
-    expect(find.text('فاتورة #${invoiceLabel(sale.number)}'), findsOneWidget);
+    expect(find.text('فاتورة #${invoiceLabel(sale.number, sale.invoiceNo)}'), findsOneWidget);
 
     final editButton = find.widgetWithText(TextButton, 'تعديل');
     await tester.ensureVisible(editButton);
@@ -246,7 +246,7 @@ void main() {
     await tester.pump();
 
     expect(store.isEditingSale, true);
-    expect(find.text('تعديل فاتورة #${invoiceLabel(sale.number)}'), findsOneWidget);
+    expect(find.text('تعديل فاتورة #${invoiceLabel(sale.number, sale.invoiceNo)}'), findsOneWidget);
     expect(find.text('بنود الفاتورة'), findsOneWidget);
     expect(find.text('صنبور مياه'), findsWidgets);
     expect(find.text('خرطوم مياه 1/2'), findsWidgets);
